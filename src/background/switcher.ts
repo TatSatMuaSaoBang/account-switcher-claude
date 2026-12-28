@@ -32,7 +32,7 @@ export type SwitchResult =
 /** Reloads every claude.ai tab in every window; one failing tab doesn't stop the others. */
 export async function reloadClaudeTabs(exceptTabId?: number): Promise<number> {
   const tabs = await chrome.tabs.query({ url: CLAUDE_TAB_PATTERN });
-  const ids = tabs.map((t) => t.id).filter((id): id is number => id !== undefined && id !== exceptTabId);
+  const ids = tabs.filter((t) => !t.incognito).map((t) => t.id).filter((id): id is number => id !== undefined && id !== exceptTabId);
   const results = await Promise.allSettled(ids.map((id) => chrome.tabs.reload(id)));
   return results.filter((r) => r.status === "fulfilled").length;
 }

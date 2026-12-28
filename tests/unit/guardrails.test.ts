@@ -26,7 +26,7 @@ describe("guardrails", () => {
     // null: works without a permission. tabs.query({ url }) on claude.ai tabs, tabs.get(...).url and
     // tabs.onUpdated's url only need the claude.ai host permission (tests/fakes/chrome.ts behaves the same).
     const NEEDS: Record<string, string | null> = {
-      cookies: "cookies", storage: "storage", alarms: "alarms", webRequest: "webRequest", tabs: null, runtime: null, action: null,
+      cookies: "cookies", storage: "storage", alarms: "alarms", webRequest: "webRequest", tabs: null, runtime: null, action: null, windows: null, extension: null,
     };
     const used = new Set(SRC.flatMap((f) => [...readFileSync(f, "utf8").matchAll(/\bchrome\.([a-zA-Z]+)/g)].map((m) => m[1]!)));
     for (const api of used) expect(Object.keys(NEEDS), `chrome.${api}: which permission does it need?`).toContain(api);

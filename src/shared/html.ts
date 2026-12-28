@@ -7,7 +7,8 @@ export function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
 }
 
-export function avatarHtml(label: string, color: number): string {
+export function avatarHtml(label: string, color: number, avatar?: string): string {
+  if (avatar) return `<img class="avatar" src="${esc(avatar)}" alt="">`;
   const n = ACCOUNT_COLORS.length;
   const bg = ACCOUNT_COLORS[((color % n) + n) % n];
   const initial = (label.trim().charAt(0) || "?").toUpperCase();

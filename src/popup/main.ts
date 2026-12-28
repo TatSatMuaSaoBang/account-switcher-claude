@@ -14,6 +14,10 @@ void (async () => {
     return;
   }
   const app = mount(root, (req) => sendToBackground(req), initial);
+  if (location.hash === "#manage") {
+    app.view.screen = "manage"; // opened in a tab to choose a picture
+    app.update(app.current());
+  }
   chrome.runtime.onMessage.addListener((msg: unknown) => {
     const push = msg as Push | undefined;
     if (push?.type === "state") app.update(push.state);

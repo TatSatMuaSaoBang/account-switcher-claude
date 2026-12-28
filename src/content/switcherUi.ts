@@ -28,6 +28,9 @@ export function createSwitcher(root: ShadowRoot, doc: Document, send: (req: Requ
     wrap.dataset.placement = p.mode;
     wrap.style.left = `${p.left}px`;
     wrap.style.top = `${p.top}px`;
+    // The menu opens upward, so it can only be as tall as the space above the pill.
+    const menu = wrap.querySelector<HTMLElement>(".menu");
+    if (menu) menu.style.maxHeight = `${Math.max(160, p.top - 14)}px`;
   };
 
   const draw = () => {
@@ -48,12 +51,15 @@ export function createSwitcher(root: ShadowRoot, doc: Document, send: (req: Requ
       .map((a, i) => {
         const { sub, right } = accountRowParts(a, i, s);
         const action = a.status === "signedOut" ? "signin" : "switch";
-        return `<button class="item" role="menuitem" data-action="${action}" data-id="${esc(a.id)}">${avatarHtml(a.label, a.color)}<span><span class="label">${esc(a.label)}</span>${sub}</span>${right}</button>`;
+        return `<button class="item" role="menuitem" data-action="${action}" data-id="${esc(a.id)}">${avatarHtml(a.label, a.color, a.avatar)}<span><span class="label">${esc(a.label)}</span>${sub}</span>${right}</button>`;
       })
       .join("");
     const failure = error ? `<div class="hint err" role="alert">${esc(error)}</div>` : "";
-    wrap.innerHTML = `<button class="pill" data-action="toggle" aria-haspopup="menu" aria-expanded="${open}">${active ? avatarHtml(active.label, active.color) : ""}<span>${esc(active?.label ?? "Accounts")}</span><span aria-hidden="true">▾</span></button><div class="menu" role="menu"${open ? "" : " hidden"}>${items}${failure}<div class="sep"></div><button class="item" data-action="add"><span></span><span>+ Add another account</span><span></span></button><div class="hint">⌥1–9 switch · ⌥⇧A popup</div></div>`;
+    const scrolled = wrap.querySelector(".items")?.scrollTop ?? 0;
+    wrap.innerHTML = `<button class="pill" data-action="toggle" aria-haspopup="menu" aria-expanded="${open}">${active ? avatarHtml(active.label, active.color, active.avatar) : ""}<span>${esc(active?.label ?? "Accounts")}</span><span aria-hidden="true">▾</span></button><div class="menu" role="menu"${open ? "" : " hidden"}><div class="items">${items}</div>${failure}<div class="sep"></div><button class="item" data-action="add"><span></span><span>+ Add another account</span><span></span></button><div class="hint">⌥1–9 switch · ⌥⇧A popup</div></div>`;
     reposition();
+    const list = wrap.querySelector(".items");
+    if (list) list.scrollTop = scrolled;
   };
 
   const close = () => {

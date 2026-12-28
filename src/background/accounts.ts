@@ -10,6 +10,10 @@ const PUBLIC_MAIL = new Set([
   "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "icloud.com", "me.com", "yahoo.com", "proton.me", "protonmail.com",
 ]);
 
+/** Only inline images of a sane size are stored: no remote URLs, nothing that can break out of CSS or HTML. */
+const isImage = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.length <= max && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v);
+
 export class UnsupportedStoreVersion extends Error {}
 
 export function emptyState(): StoreState {
@@ -56,6 +60,7 @@ function sanitizePrefs(p: Prefs): Prefs {
     style: p.style === "cli" ? "cli" : "app",
     inPageSwitcher: Boolean(p.inPageSwitcher),
     badge: Boolean(p.badge),
+    ...(isImage(p.background, 1_000_000) ? { background: p.background } : {}),
   };
 }
 
@@ -103,6 +108,7 @@ export class AccountStore {
         name: identity.name,
         label: prev?.label ?? pickLabel(identity, new Set(others.map((a) => a.label))),
         color: prev?.color ?? firstFreeColor(new Set(others.map((a) => a.color))),
+        ...(prev?.avatar ? { avatar: prev.avatar } : {}), // every switch re-saves the account: keep the picture
         plan: identity.plan,
         orgUuid: identity.orgUuid,
         cookies,
@@ -154,6 +160,15 @@ export class AccountStore {
       if (!a) return;
       const n = ACCOUNT_COLORS.length;
       a.color = ((Math.trunc(color) % n) + n) % n;
+    });
+  }
+
+  async setAvatar(id: string, avatar: string | null): Promise<void> {
+    await this.update((s) => {
+      const a = s.accounts[id];
+      if (!a) return;
+      if (avatar === null) delete a.avatar;
+      else if (isImage(avatar, 100_000)) a.avatar = avatar;
     });
   }
 

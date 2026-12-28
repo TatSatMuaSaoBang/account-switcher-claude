@@ -37,8 +37,8 @@ export function selectedOrg(cookies: StoredCookie[]): string | null {
   return cookies.find((c) => c.name === ORG_COOKIE && c.value !== "")?.value ?? null;
 }
 
-async function claudeCookies(): Promise<chrome.cookies.Cookie[]> {
-  const all = await chrome.cookies.getAll({ domain: CLAUDE_HOST });
+async function claudeCookies(storeId?: string): Promise<chrome.cookies.Cookie[]> {
+  const all = await chrome.cookies.getAll({ domain: CLAUDE_HOST, ...(storeId ? { storeId } : {}) });
   return all.filter((c) => !PRESERVED_COOKIES.has(c.name));
 }
 
@@ -46,15 +46,15 @@ export async function snapshot(): Promise<StoredCookie[]> {
   return (await claudeCookies()).map(toStored);
 }
 
-export async function clear(): Promise<number> {
-  const doomed = await claudeCookies();
+export async function clear(storeId?: string): Promise<number> {
+  const doomed = await claudeCookies(storeId);
   await Promise.all(
     doomed.map((c) => chrome.cookies.remove({ url: cookieUrl(c), name: c.name, ...(c.storeId ? { storeId: c.storeId } : {}) })),
   );
   return doomed.length;
 }
 
-export async function restore(cookies: StoredCookie[], nowMs: number = Date.now()): Promise<number> {
+export async function restore(cookies: StoredCookie[], nowMs: number = Date.now(), storeId?: string): Promise<number> {
   let restored = 0;
   for (const c of cookies) {
     if (PRESERVED_COOKIES.has(c.name) || isExpired(c, nowMs)) continue;
@@ -67,6 +67,7 @@ export async function restore(cookies: StoredCookie[], nowMs: number = Date.now(
       httpOnly: c.httpOnly,
       sameSite: asChrome<chrome.cookies.SetDetails["sameSite"]>(c.sameSite),
     };
+    if (storeId) details.storeId = storeId;
     if (!c.hostOnly) details.domain = c.domain;
     if (c.expirationDate !== undefined) details.expirationDate = c.expirationDate;
     const set = await chrome.cookies.set(details);

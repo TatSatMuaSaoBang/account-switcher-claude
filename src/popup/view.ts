@@ -32,7 +32,7 @@ function row(a: PublicAccount, i: number, s: UiState, now: number): string {
   const active = a.id === s.activeId;
   const signedOut = a.status === "signedOut";
   const { sub, right } = accountRowParts(a, i, s);
-  return `<button class="row${active ? " active" : ""}" data-action="${signedOut ? "signin" : "switch"}" data-id="${esc(a.id)}">${avatarHtml(a.label, a.color)}<span class="who"><span class="label">${esc(a.label)}</span>${sub}</span><span class="badge">${esc(a.plan)}</span>${right}${signedOut ? "" : usageLine(a, s, now)}</button>`;
+  return `<div class="card"><button class="row${active ? " active" : ""}" data-action="${signedOut ? "signin" : "switch"}" data-id="${esc(a.id)}">${avatarHtml(a.label, a.color, a.avatar)}<span class="who"><span class="label">${esc(a.label)}</span>${sub}</span><span class="badge">${esc(a.plan)}</span>${right}${signedOut ? "" : usageLine(a, s, now)}</button>${signedOut ? "" : `<button class="btn private" data-action="private" data-id="${esc(a.id)}" title="Open in a private window">Private</button>`}</div>`;
 }
 
 function renderList(s: UiState, now: number): string {
@@ -76,11 +76,14 @@ function renderAdd(s: UiState): string {
   }
 }
 
+const filePick = (text: string, action: "avatar" | "background", id = "") =>
+  `<label class="btn ghost filebtn">${text}<input type="file" accept="image/*" data-action="${action}" data-id="${esc(id)}"></label>`;
+
 function renderManage(s: UiState, v: ViewState): string {
   const rows = s.accounts
     .map((a, i) => {
       const isActive = a.id === s.activeId;
-      return `<div class="mrow"><button class="avatar-btn" data-action="color" data-id="${esc(a.id)}" title="Change colour">${avatarHtml(a.label, a.color)}</button><input class="input slim" data-action="rename" data-id="${esc(a.id)}" value="${esc(a.label)}" maxlength="32" aria-label="Label for ${esc(a.email)}"><button class="btn ghost icon" data-action="up" data-id="${esc(a.id)}" aria-label="Move up"${i === 0 ? " disabled" : ""}>↑</button><button class="btn ghost icon" data-action="down" data-id="${esc(a.id)}" aria-label="Move down"${i === s.accounts.length - 1 ? " disabled" : ""}>↓</button><button class="btn ghost danger" data-action="remove" data-id="${esc(a.id)}"${isActive ? ' disabled title="Switch to another account first"' : ""}>${v.confirmRemoveId === a.id ? "Confirm" : "Remove"}</button></div>`;
+      return `<div class="mrow"><button class="avatar-btn" data-action="color" data-id="${esc(a.id)}" title="Change colour">${avatarHtml(a.label, a.color, a.avatar)}</button><input class="input slim" data-action="rename" data-id="${esc(a.id)}" value="${esc(a.label)}" maxlength="32" aria-label="Label for ${esc(a.email)}">${a.avatar ? `<button class="btn ghost" data-action="noavatar" data-id="${esc(a.id)}">No photo</button>` : filePick("Photo", "avatar", a.id)}<button class="btn ghost icon" data-action="up" data-id="${esc(a.id)}" aria-label="Move up"${i === 0 ? " disabled" : ""}>↑</button><button class="btn ghost icon" data-action="down" data-id="${esc(a.id)}" aria-label="Move down"${i === s.accounts.length - 1 ? " disabled" : ""}>↓</button><button class="btn ghost danger" data-action="remove" data-id="${esc(a.id)}"${isActive ? ' disabled title="Switch to another account first"' : ""}>${v.confirmRemoveId === a.id ? "Confirm" : "Remove"}</button></div>`;
     })
     .join("");
   // [stored value, shown text]
@@ -88,7 +91,7 @@ function renderManage(s: UiState, v: ViewState): string {
     `<div class="seg" role="group" aria-label="${pref}">${options.map(([value, text]) => `<button data-action="pref" data-pref="${pref}" data-value="${value}" aria-pressed="${value === current}">${text}</button>`).join("")}</div>`;
   const toggle = (pref: "inPageSwitcher" | "badge", label: string) =>
     `<div class="prefrow"><span>${label}</span><button class="switch" role="switch" data-action="toggle" data-pref="${pref}" aria-checked="${s.prefs[pref]}" aria-label="${label}"></button></div>`;
-  return `${head("Manage", true)}<div class="pane">${rows || `<p class="muted">No accounts yet.</p>`}</div><hr class="divider"><div class="pane prefs"><div class="prefrow"><span>Theme</span>${seg("theme", [["system", "system"], ["dark", "dark"], ["light", "light"]], s.prefs.theme)}</div><div class="prefrow"><span>Style</span>${seg("style", [["app", "Claude"], ["cli", "CLI"]], s.prefs.style)}</div>${toggle("inPageSwitcher", "Switcher on claude.ai")}${toggle("badge", "Usage badge on the toolbar icon")}<p class="muted note">Saved sessions are stored unencrypted in this Chrome profile. Removing an account only forgets it here; it doesn't log you out.</p></div>`;
+  return `${head("Manage", true)}<div class="pane">${rows || `<p class="muted">No accounts yet.</p>`}</div><hr class="divider"><div class="pane prefs"><div class="prefrow"><span>Theme</span>${seg("theme", [["system", "system"], ["dark", "dark"], ["light", "light"]], s.prefs.theme)}</div><div class="prefrow"><span>Style</span>${seg("style", [["app", "Claude"], ["cli", "CLI"]], s.prefs.style)}</div>${toggle("inPageSwitcher", "Switcher on claude.ai")}${toggle("badge", "Usage badge on the toolbar icon")}<div class="prefrow"><span>Background</span><span>${filePick("Choose picture", "background")}${s.prefs.background ? `<button class="btn ghost" data-action="nobg">Reset</button>` : ""}</span></div><p class="muted note">Window closes while choosing a picture? <a href="popup.html#manage" target="_blank">Open settings in a tab</a></p><p class="muted note">Saved sessions are stored unencrypted in this Chrome profile. Removing an account only forgets it here; it doesn't log you out.</p></div>`;
 }
 
 /** A failed request or the background's last error, shown under the header of whichever screen is up. */

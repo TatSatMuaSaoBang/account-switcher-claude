@@ -5,6 +5,7 @@ import { AccountStore } from "./accounts";
 import { AddAccountFlow } from "./addAccount";
 import { fetchUsageJson, whoAmI } from "./claudeApi";
 import * as jar from "./cookieJar";
+import { openPrivate } from "./privateWindow";
 import { RescueTracker } from "./rescue";
 import { broadcastPush, buildUiState, createRouter, isRequest, refreshUsage, type RouterDeps } from "./router";
 import { Switcher, reloadClaudeTabs, type SwitchDeps } from "./switcher";
@@ -80,6 +81,7 @@ const routerDeps: RouterDeps = {
   rescue,
   usage,
   broadcast,
+  openPrivate: (id) => openPrivate(switchDeps, id),
   lastSwitch: () => lastSwitch,
   lastError: () => lastError,
 };

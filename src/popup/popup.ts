@@ -1,6 +1,7 @@
 import type { Request } from "../shared/messages";
 import type { Prefs, UiState } from "../shared/types";
 import { ACCOUNT_COLORS } from "../shared/types";
+import { shrink } from "./image";
 import { render, type ViewState } from "./view";
 
 export type Send = (req: Request) => Promise<unknown>;
@@ -10,6 +11,8 @@ export function applyPrefs(doc: Document, s: UiState): void {
   if (s.prefs.theme === "system") html.removeAttribute("data-theme");
   else html.setAttribute("data-theme", s.prefs.theme);
   html.setAttribute("data-style", s.prefs.style);
+  const bg = s.prefs.background;
+  if (doc.body) Object.assign(doc.body.style, { backgroundImage: bg ? `url("${bg}")` : "", backgroundSize: bg ? "cover" : "", backgroundPosition: bg ? "center" : "" });
 }
 
 const isEditable = (t: EventTarget | null): boolean =>
@@ -41,12 +44,15 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
     if (html === lastHtml) return; // nothing to show: keep the DOM, so typing, focus and caret survive the timer
     const active = doc.activeElement instanceof HTMLElement && root.contains(doc.activeElement) ? doc.activeElement : null;
     const sel = active ? selectorOf(active) : null;
-    const typed = active instanceof HTMLInputElement ? { value: active.value, start: active.selectionStart, end: active.selectionEnd } : null;
+    const typed = active instanceof HTMLInputElement && active.type !== "file" ? { value: active.value, start: active.selectionStart, end: active.selectionEnd } : null;
+    const scrolled = root.querySelector(".list")?.scrollTop ?? 0;
     root.innerHTML = html;
     lastHtml = html;
+    const list = root.querySelector(".list");
+    if (list) list.scrollTop = scrolled; // a redraw must not jump a long list back to the top
     const next = sel ? root.querySelector<HTMLElement>(sel) : null;
     if (!next) return;
-    next.focus();
+    next.focus({ preventScroll: true });
     if (typed && next instanceof HTMLInputElement) {
       next.value = typed.value;
       if (typed.start !== null && typed.end !== null) next.setSelectionRange(typed.start, typed.end);
@@ -81,6 +87,15 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
     switch (el.dataset.action) {
       case "switch":
         fire({ type: "switch", accountId: id });
+        break;
+      case "private":
+        fire({ type: "private:open", accountId: id });
+        break;
+      case "noavatar":
+        fire({ type: "account:update", accountId: id, patch: { avatar: null } });
+        break;
+      case "nobg":
+        fire({ type: "prefs:update", patch: { background: "" } });
         break;
       case "signin":
         fire({ type: "addAccount:start", targetAccountId: id });
@@ -160,6 +175,18 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
 
   root.addEventListener("change", (e) => {
     const el = e.target as HTMLInputElement;
+    const file = el.files?.[0];
+    const kind = el.dataset.action;
+    if (file && (kind === "avatar" || kind === "background")) {
+      const id = el.dataset.id ?? "";
+      shrink(file, kind === "avatar").then(
+        (url) => fire(kind === "avatar" ? { type: "account:update", accountId: id, patch: { avatar: url } } : { type: "prefs:update", patch: { background: url } }),
+        () => {
+          failure = "Could not read that picture.";
+          draw();
+        },
+      );
+    }
     if (el.dataset.action === "rename" && el.dataset.id) fire({ type: "account:update", accountId: el.dataset.id, patch: { label: el.value } });
   });
 

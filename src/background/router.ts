@@ -15,6 +15,7 @@ export interface RouterDeps {
   rescue: RescueTracker;
   usage: Pick<UsageService, "all" | "refreshActive" | "updateBadge" | "forget">;
   broadcast(): Promise<void>;
+  openPrivate?(accountId: string): Promise<void>;
   lastSwitch(): UiState["lastSwitch"];
   lastError(): string | null;
 }
@@ -31,6 +32,7 @@ const REQUEST_TYPES: Record<Request["type"], true> = {
   "account:remove": true,
   "account:reorder": true,
   "prefs:update": true,
+  "private:open": true,
   "rescue:get": true,
   "rescue:openAs": true,
 };
@@ -142,6 +144,7 @@ export function createRouter(deps: RouterDeps) {
         return mutate(async () => {
           if (req.patch.label !== undefined) await deps.store.rename(req.accountId, req.patch.label);
           if (req.patch.color !== undefined) await deps.store.setColor(req.accountId, req.patch.color);
+          if (req.patch.avatar !== undefined) await deps.store.setAvatar(req.accountId, req.patch.avatar);
         });
       case "account:remove":
         return mutate(async () => {
@@ -155,6 +158,10 @@ export function createRouter(deps: RouterDeps) {
           await deps.store.updatePrefs(req.patch);
           await deps.usage.updateBadge();
         });
+      case "private:open":
+        await deps.switcher.idle();
+        await deps.openPrivate?.(req.accountId);
+        return ok(null);
       case "rescue:get": {
         const tabId = sender.tab?.id;
         return ok(tabId === undefined ? null : await deps.rescue.info(tabId));

@@ -29,6 +29,7 @@ export interface Account {
   name: string;
   label: string;
   color: number; // index into ACCOUNT_COLORS
+  avatar?: string; // small data: image chosen by the user
   plan: string;
   orgUuid: string;
   cookies: StoredCookie[];
@@ -43,6 +44,7 @@ export interface Prefs {
   style: "app" | "cli";
   inPageSwitcher: boolean;
   badge: boolean;
+  background?: string; // data: image behind the popup
 }
 
 export interface RememberedResource {
