@@ -23,6 +23,10 @@ then pin it. Or by hand:
   On claude.ai, `Alt+N` goes to the extension only when account N exists, isn't signed out and you're not
   typing — on Linux it then wins over Chrome's own `Alt+1–9` tab switching; any other `Alt+digit` still
   switches tabs.
+- **Private window**: `Private` on an account row opens it in an incognito window, next to your normal one
+  (first turn on “Allow in Incognito” on the extension's Details page). All private windows share one login,
+  so only one account at a time. Signing out inside it can end that session in your normal window too. Opened
+  from a private window, the popup only explains itself: its buttons would change your normal windows.
 - **Link from another account**: a banner offers `Open as …`. The choice is remembered.
 - **Manage**: rename, reorder, colour, remove (only forgets it here — never signs it out).
 
@@ -41,6 +45,7 @@ pnpm install
 pnpm exec playwright install chromium   # once, before the first pnpm test:e2e
 pnpm test          # unit tests
 pnpm test:e2e      # Playwright against a local fake claude.ai
+pnpm test:incognito  # private windows in a real Chromium (claude.ai is still a stand-in)
 pnpm build         # dist/ — Load unpacked from there
 pnpm zip           # claude-account-switcher.zip
 CAPTURE_STORE=1 pnpm test:e2e   # re-renders the Chrome Web Store screenshots and promo tile in store/
@@ -81,4 +86,9 @@ claude.ai assumptions live in `src/background/claudeApi.ts` and `src/content/anc
 16. In the console of a claude.ai tab, `document.getElementById("claude-account-switcher-root").shadowRoot`
     is `null`: the page's scripts can't read the in-page switcher (closed shadow root).
 17. Remove an inactive account, then confirm you're still signed in on the other ones.
+18. With “Allow in Incognito” on, click `Private` on account 2 while the normal window is on 1: the private
+    window shows 2, the normal one stays on 1, and no Cloudflare check gets stuck.
+19. Keep that private window in use for a while, close it, then switch the normal window to 2: it is not
+    “signed out”.
+20. In the private window, click the toolbar icon: you see the “Private window” note, not the account list.
 "# account-switcher-claude" 

@@ -42,7 +42,7 @@ export function createBanner(root: ShadowRoot, doc: Document, send: (req: Reques
       })
       .join("");
     const extra = i.candidates.length === 0 ? `<button class="btn" data-action="add">+ Add another account</button>` : "";
-    el.innerHTML = `<div class="title"><span>This isn't in ${where}</span><button class="close" data-action="close" aria-label="Dismiss">×</button></div>${remembered ? `<div class="muted">Last opened as ${esc(remembered.label)}</div>` : ""}${error ? `<div class="err" role="alert">${esc(error)}</div>` : ""}<div class="actions">${buttons}${extra}</div>`;
+    el.innerHTML = `<div class="title"><span>${i.before ? "You opened this with another account before" : `This isn't in ${where}`}</span><button class="close" data-action="close" aria-label="Dismiss">×</button></div>${remembered ? `<div class="muted">Last opened as ${esc(remembered.label)}</div>` : ""}${error ? `<div class="err" role="alert">${esc(error)}</div>` : ""}<div class="actions">${buttons}${extra}</div>`;
   };
 
   const fail = (e: unknown) => {

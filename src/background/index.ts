@@ -5,7 +5,7 @@ import { AccountStore } from "./accounts";
 import { AddAccountFlow } from "./addAccount";
 import { fetchUsageJson, whoAmI } from "./claudeApi";
 import * as jar from "./cookieJar";
-import { openPrivate } from "./privateWindow";
+import { privateAccountId, onPrivateCookieChanged, onWindowRemoved, openPrivate, privateIdle, privateReport, privateTracked } from "./privateWindow";
 import { RescueTracker } from "./rescue";
 import { broadcastPush, buildUiState, createRouter, isRequest, refreshUsage, type RouterDeps } from "./router";
 import { Switcher, reloadClaudeTabs, type SwitchDeps } from "./switcher";
@@ -82,6 +82,11 @@ const routerDeps: RouterDeps = {
   usage,
   broadcast,
   openPrivate: (id) => openPrivate(switchDeps, id),
+  privateIdle,
+  privateAccount: privateAccountId,
+  privateTracked,
+  privateReport: (tabId, accountId) => privateReport(switchDeps, tabId, accountId),
+  setError: (message) => (lastError = message),
   lastSwitch: () => lastSwitch,
   lastError: () => lastError,
 };
@@ -102,6 +107,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 chrome.cookies.onChanged.addListener((info) => {
   void addFlow.onCookieChanged(info).catch(() => console.warn("Could not check the new claude.ai login"));
+  void onPrivateCookieChanged(info).catch(() => console.warn("Could not check the private login"));
+});
+chrome.windows.onRemoved.addListener(() => {
+  void onWindowRemoved().catch(() => console.warn("Could not check the private windows"));
 });
 
 chrome.webRequest.onCompleted.addListener(

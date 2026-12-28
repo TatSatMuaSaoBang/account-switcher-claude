@@ -29,6 +29,8 @@ export interface Account {
   name: string;
   label: string;
   color: number; // index into ACCOUNT_COLORS
+  lastUsedAt?: number;
+  note?: string; // shown when hovering the account
   avatar?: string; // small data: image chosen by the user
   plan: string;
   orgUuid: string;
@@ -37,13 +39,19 @@ export interface Account {
   status: AccountStatus;
 }
 
-export type PublicAccount = Omit<Account, "cookies">;
+export type PublicAccount = Omit<Account, "cookies"> & { expiresAt?: number };
 
 export interface Prefs {
   theme: "system" | "dark" | "light";
   style: "app" | "cli";
   inPageSwitcher: boolean;
   badge: boolean;
+  scene?: "aurora" | "sunset" | "ocean" | "forest";
+  nudgeAt?: number; // usage % that triggers the switch nudge; absent: 80, 0: off
+  compact?: boolean;
+  recent?: boolean;
+  blur?: number; // wallpaper, px
+  dim?: number; // wallpaper, %
   background?: string; // data: image behind the popup
 }
 
@@ -93,6 +101,7 @@ export interface UiState {
   add: AddFlowPublic;
   usage: Record<string, UsageSnapshot>;
   error: string | null;
+  privateId?: string; // account loaded in the private jar
 }
 
 export type ResourceKind = "artifact" | "chat" | "project" | "codeArtifact";
@@ -103,6 +112,7 @@ export interface RescueInfo {
   currentAccountId: string | null;
   candidates: PublicAccount[]; // other accounts, remembered one first
   rememberedAccountId: string | null;
+  before?: boolean; // offered from memory, before anything failed
 }
 
 export const ACCOUNT_COLORS = ["#c96442", "#7d8b4e", "#5b7aa6", "#8e5a8a", "#b0893e", "#4f8f87"] as const;

@@ -3,6 +3,8 @@ import type { RescueInfo, UiState } from "../shared/types";
 import { createBanner } from "./banner";
 import { HOST_ID, ensureHost } from "./host";
 import { installKeys } from "./keys";
+import { paintAccent } from "./accent";
+import { createNudge } from "./nudge";
 import { createSwitcher } from "./switcherUi";
 
 export interface BootDeps {
@@ -48,10 +50,13 @@ export async function boot(deps: BootDeps): Promise<{ destroy(): void }> {
   const root = ensureHost(doc);
   const switcher = createSwitcher(root, doc, send);
   const banner = createBanner(root, doc, send);
+  const nudge = createNudge(root, doc, send);
   const apply = (next: UiState) => {
     state = next;
     switcher.update(next);
     banner.setState(next);
+    nudge(next);
+    paintAccent(root, doc, next.accounts.find((a) => a.id === next.activeId)?.color);
   };
   ui = { apply, rescue: (info) => banner.show(info) };
   if (state) apply(state);

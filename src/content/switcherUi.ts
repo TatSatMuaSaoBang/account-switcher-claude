@@ -51,7 +51,7 @@ export function createSwitcher(root: ShadowRoot, doc: Document, send: (req: Requ
       .map((a, i) => {
         const { sub, right } = accountRowParts(a, i, s);
         const action = a.status === "signedOut" ? "signin" : "switch";
-        return `<button class="item" role="menuitem" data-action="${action}" data-id="${esc(a.id)}">${avatarHtml(a.label, a.color, a.avatar)}<span><span class="label">${esc(a.label)}</span>${sub}</span>${right}</button>`;
+        return `<button class="item" role="menuitem"${a.note ? ` title="${esc(a.note)}"` : ""} data-action="${action}" data-id="${esc(a.id)}">${avatarHtml(a.label, a.color, a.avatar)}<span><span class="label">${esc(a.label)}</span>${sub}</span>${right}</button>`;
       })
       .join("");
     const failure = error ? `<div class="hint err" role="alert">${esc(error)}</div>` : "";

@@ -43,6 +43,17 @@ export class RescueTracker {
     return this.misses.get(tabId);
   }
 
+  /** A link opened as another account before: offer it without waiting for a "not found". */
+  async remembered(url: string): Promise<RescueInfo | null> {
+    const ref = parseResourceUrl(url);
+    if (!ref) return null;
+    const s = await this.store.load();
+    const id = s.resourceMap[ref.key]?.accountId;
+    const account = id ? s.accounts[id] : undefined;
+    if (!account || !s.activeId || account.id === s.activeId) return null;
+    return { resourceKey: ref.key, kind: ref.kind, currentAccountId: s.activeId, candidates: [toPublic(account)], rememberedAccountId: account.id, before: true };
+  }
+
   async info(tabId: number): Promise<RescueInfo | null> {
     const m = this.misses.get(tabId);
     if (!m) return null;

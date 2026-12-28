@@ -41,9 +41,14 @@ export interface FakeTab {
   windowId: number;
   active: boolean;
   status: string;
+  incognito: boolean;
 }
 /** A tab as the extension sees it: without the "tabs" permission, Chrome leaves out the URL of tabs its host permissions don't cover. */
 export type TabView = Omit<FakeTab, "url"> & { url?: string };
+
+/** Chrome's ids for the normal and the incognito cookie store. */
+export const NORMAL_STORE = "0";
+export const PRIVATE_STORE = "1";
 
 const bare = (d: string) => d.replace(/^\./, "");
 /** chrome.cookies.getAll({domain}): cookie domain equals or is a subdomain of `domain`. */
@@ -101,11 +106,15 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
   // --- cookies
   const cookieStore = new Map<string, FakeCookie>();
   const cookieSets: FakeCookie[] = [];
-  const keyOf = (c: Pick<FakeCookie, "domain" | "path" | "name">) => `${c.domain}|${c.path}|${c.name}`;
+  // Normal-store cookies keep the short key; the private store is a separate jar with the same cookie names.
+  const keyOf = (c: Pick<FakeCookie, "domain" | "path" | "name" | "storeId">) =>
+    `${c.storeId === NORMAL_STORE ? "" : `${c.storeId}|`}${c.domain}|${c.path}|${c.name}`;
   const cookiesOnChanged = new FakeEvent<(info: { removed: boolean; cookie: FakeCookie; cause: string }) => void>();
   const cookies = {
-    async getAll(details: { domain?: string; name?: string } = {}): Promise<FakeCookie[]> {
+    /** Like the real call from a spanning service worker: without storeId, only the normal store. */
+    async getAll(details: { domain?: string; name?: string; storeId?: string } = {}): Promise<FakeCookie[]> {
       return [...cookieStore.values()]
+        .filter((c) => c.storeId === (details.storeId ?? NORMAL_STORE))
         .filter((c) => details.domain === undefined || inDomain(c.domain, details.domain))
         .filter((c) => details.name === undefined || c.name === details.name)
         .map((c) => ({ ...c }));
@@ -120,6 +129,7 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
       httpOnly?: boolean;
       sameSite?: string;
       expirationDate?: number;
+      storeId?: string;
     }): Promise<FakeCookie | null> {
       const url = new URL(d.url);
       const hostOnly = d.domain === undefined;
@@ -133,7 +143,7 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
         sameSite: d.sameSite ?? "unspecified",
         hostOnly,
         session: d.expirationDate === undefined,
-        storeId: "0",
+        storeId: d.storeId ?? NORMAL_STORE,
         ...(d.expirationDate !== undefined ? { expirationDate: d.expirationDate } : {}),
       };
       const key = keyOf(c);
@@ -152,14 +162,20 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     async remove(d: { url: string; name: string; storeId?: string }) {
       const url = new URL(d.url);
       const match = [...cookieStore.values()]
+        .filter((c) => c.storeId === (d.storeId ?? NORMAL_STORE))
         .filter((c) => c.name === d.name && sentTo(c, url.hostname) && url.pathname.startsWith(c.path))
         .sort((a, b) => b.path.length - a.path.length)[0];
       if (!match) return null;
       cookieStore.delete(keyOf(match));
       cookiesOnChanged.emit({ removed: true, cookie: { ...match }, cause: "explicit" });
-      return { url: d.url, name: d.name, storeId: "0" };
+      return { url: d.url, name: d.name, storeId: match.storeId };
     },
     onChanged: cookiesOnChanged,
+    async getAllCookieStores() {
+      const ids = (incognito: boolean) => [...tabMap.values()].filter((t) => t.incognito === incognito).map((t) => t.id);
+      // Chrome only lists the private store while a private tab exists.
+      return [{ id: NORMAL_STORE, tabIds: ids(false) }, ...(ids(true).length ? [{ id: PRIVATE_STORE, tabIds: ids(true) }] : [])];
+    },
   };
 
   // --- tabs
@@ -171,8 +187,8 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
   const onRemoved = new FakeEvent<(tabId: number, info: { windowId: number; isWindowClosing: boolean }) => void>();
   const onUpdated = new FakeEvent<(tabId: number, change: { status?: string; url?: string }, tab: TabView) => void>();
   const view = ({ url, ...rest }: FakeTab): TabView => (canSee(url) ? { ...rest, url } : { ...rest });
-  function addTab(url: string, windowId = 1, active = false): FakeTab {
-    const t: FakeTab = { id: nextTabId++, url, windowId, active, status: "complete" };
+  function addTab(url: string, windowId = 1, active = false, incognito = false): FakeTab {
+    const t: FakeTab = { id: nextTabId++, url, windowId, active, status: "complete", incognito };
     tabMap.set(t.id, t);
     return t;
   }
@@ -184,9 +200,12 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
   }
   const tabs = {
     /** A url query only matches tabs whose URL the extension may see. */
-    async query(q: { url?: string | string[] } = {}): Promise<TabView[]> {
+    async query(q: { url?: string | string[]; windowId?: number } = {}): Promise<TabView[]> {
       const pats = q.url === undefined ? null : (Array.isArray(q.url) ? q.url : [q.url]).map(patternToRegExp);
-      return [...tabMap.values()].filter((t) => !pats || (canSee(t.url) && pats.some((p) => p.test(t.url)))).map(view);
+      return [...tabMap.values()]
+        .filter((t) => q.windowId === undefined || t.windowId === q.windowId)
+        .filter((t) => !pats || (canSee(t.url) && pats.some((p) => p.test(t.url))))
+        .map(view);
     },
     async get(tabId: number): Promise<TabView> {
       const t = tabMap.get(tabId);
@@ -195,6 +214,9 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     },
     async create(p: { url?: string; active?: boolean; windowId?: number }): Promise<TabView> {
       return view(addTab(p.url ?? "about:blank", p.windowId ?? 1, p.active ?? true));
+    },
+    async update(tabId: number, p: { url?: string }): Promise<void> {
+      if (p.url !== undefined) navigate(tabId, p.url);
     },
     async reload(tabId: number): Promise<void> {
       if (!tabMap.has(tabId)) throw new Error(`No tab with id: ${tabId}.`);
@@ -217,6 +239,41 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     onRemoved,
     onUpdated,
   };
+
+  // --- windows (window 1 is the normal one the tests start in)
+  let nextWindowId = 2;
+  const windowMap = new Map<number, { id: number; incognito: boolean }>([[1, { id: 1, incognito: false }]]);
+  const windowsOnRemoved = new FakeEvent<(windowId: number) => void>();
+  const windows = {
+    async create(p: { url?: string; incognito?: boolean }) {
+      const w = { id: nextWindowId++, incognito: p.incognito ?? false };
+      windowMap.set(w.id, w);
+      const tab = addTab(p.url ?? "about:blank", w.id, true, w.incognito);
+      return { ...w, tabs: [view(tab)] };
+    },
+    async get(id: number) {
+      const w = windowMap.get(id);
+      if (!w) throw new Error(`No window with id: ${id}.`);
+      return w;
+    },
+    async getAll() {
+      return [...windowMap.values()];
+    },
+    /** Closes the window and its tabs; the private cookie jar dies with the last private window. */
+    async remove(id: number): Promise<void> {
+      const w = windowMap.get(id);
+      if (!w) throw new Error(`No window with id: ${id}.`);
+      windowMap.delete(id);
+      for (const t of [...tabMap.values()]) if (t.windowId === id) tabMap.delete(t.id);
+      if (w.incognito && ![...windowMap.values()].some((x) => x.incognito)) {
+        for (const [key, c] of cookieStore) if (c.storeId === PRIVATE_STORE) cookieStore.delete(key);
+      }
+      windowsOnRemoved.emit(id);
+    },
+    onRemoved: windowsOnRemoved,
+  };
+  const incognitoAccess = { allowed: true };
+  const extension = { isAllowedIncognitoAccess: async () => incognitoAccess.allowed };
 
   // --- runtime
   const onMessage = new FakeEvent<
@@ -274,10 +331,11 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     },
   };
 
-  const api = { cookies, tabs, runtime, webRequest, storage, alarms, action };
+  const api = { cookies, tabs, windows, extension, runtime, webRequest, storage, alarms, action };
   return {
     chrome: api as unknown as typeof chrome,
     api,
+    incognitoAccess,
     cookieStore,
     cookieSets,
     reloads,

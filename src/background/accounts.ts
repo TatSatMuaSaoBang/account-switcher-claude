@@ -51,7 +51,8 @@ export function orderedAccounts(state: StoreState): Account[] {
 
 export function toPublic(a: Account): PublicAccount {
   const { cookies: _cookies, ...rest } = a;
-  return rest;
+  const e = _cookies.find((c) => c.name === "sessionKey")?.expirationDate;
+  return e ? { ...rest, expiresAt: e * 1000 } : rest;
 }
 
 function sanitizePrefs(p: Prefs): Prefs {
@@ -60,6 +61,12 @@ function sanitizePrefs(p: Prefs): Prefs {
     style: p.style === "cli" ? "cli" : "app",
     inPageSwitcher: Boolean(p.inPageSwitcher),
     badge: Boolean(p.badge),
+    ...(p.compact ? { compact: true } : {}),
+    ...(p.recent ? { recent: true } : {}),
+    ...(Number(p.blur) > 0 ? { blur: Math.min(20, Number(p.blur)) } : {}),
+    ...(Number(p.dim) > 0 ? { dim: Math.min(80, Number(p.dim)) } : {}),
+    ...([0, 70, 90].includes(p.nudgeAt ?? -1) ? { nudgeAt: p.nudgeAt } : {}),
+    ...(["sunset", "ocean", "forest"].includes(p.scene ?? "") ? { scene: p.scene } : {}),
     ...(isImage(p.background, 1_000_000) ? { background: p.background } : {}),
   };
 }
@@ -108,6 +115,8 @@ export class AccountStore {
         name: identity.name,
         label: prev?.label ?? pickLabel(identity, new Set(others.map((a) => a.label))),
         color: prev?.color ?? firstFreeColor(new Set(others.map((a) => a.color))),
+        ...(prev?.lastUsedAt ? { lastUsedAt: prev.lastUsedAt } : {}),
+        ...(prev?.note ? { note: prev.note } : {}),
         ...(prev?.avatar ? { avatar: prev.avatar } : {}), // every switch re-saves the account: keep the picture
         plan: identity.plan,
         orgUuid: identity.orgUuid,
@@ -134,6 +143,7 @@ export class AccountStore {
 
   async setActive(id: string | null): Promise<void> {
     await this.update((s) => {
+      for (const x of [s.activeId, id]) if (x && x !== null && s.accounts[x] && s.activeId !== id) s.accounts[x].lastUsedAt = Date.now();
       s.activeId = id !== null && s.accounts[id] ? id : null;
     });
   }
@@ -151,6 +161,33 @@ export class AccountStore {
       if (!a) return;
       const trimmed = label.trim().slice(0, 32);
       a.label = trimmed || defaultLabel(a);
+    });
+  }
+
+  /** Adds backed-up accounts; a copy saved more recently here wins. */
+  async merge(list: Account[]): Promise<number> {
+    let n = 0;
+    await this.update((s) => {
+      for (const a of list) {
+        if (typeof a?.id !== "string" || typeof a.email !== "string" || !Array.isArray(a.cookies)) continue;
+        const prev = s.accounts[a.id];
+        if (prev && prev.savedAt >= a.savedAt) continue;
+        const { avatar, ...rest } = a;
+        s.accounts[a.id] = { ...rest, ...(isImage(avatar, 100_000) ? { avatar } : {}) };
+        if (!s.order.includes(a.id)) s.order.push(a.id);
+        n++;
+      }
+    });
+    return n;
+  }
+
+  async setNote(id: string, note: string): Promise<void> {
+    await this.update((s) => {
+      const a = s.accounts[id];
+      if (!a) return;
+      const text = note.trim().slice(0, 200);
+      if (text) a.note = text;
+      else delete a.note;
     });
   }
 

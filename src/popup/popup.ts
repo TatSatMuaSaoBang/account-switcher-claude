@@ -12,6 +12,12 @@ export function applyPrefs(doc: Document, s: UiState): void {
   else html.setAttribute("data-theme", s.prefs.theme);
   html.setAttribute("data-style", s.prefs.style);
   const bg = s.prefs.background;
+  html.setAttribute("data-scene", s.prefs.scene ?? "aurora");
+  html.toggleAttribute("data-bg", !!bg);
+  html.toggleAttribute("data-compact", !!s.prefs.compact);
+  html.style.setProperty("--wall", bg ? `url("${bg}")` : "none");
+  html.style.setProperty("--blur", `${s.prefs.blur ?? 0}px`);
+  html.style.setProperty("--dim", String((s.prefs.dim ?? 0) / 100));
   if (doc.body) Object.assign(doc.body.style, { backgroundImage: bg ? `url("${bg}")` : "", backgroundSize: bg ? "cover" : "", backgroundPosition: bg ? "center" : "" });
 }
 
@@ -38,6 +44,14 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
     );
   };
 
+  let query = "";
+  const applyFilter = () => {
+    const find = root.querySelector<HTMLInputElement>("#find");
+    if (!find) return;
+    find.value = query;
+    for (const card of root.querySelectorAll<HTMLElement>(".card")) card.hidden = !(card.textContent ?? "").toLowerCase().includes(query.toLowerCase());
+  };
+
   const draw = () => {
     applyPrefs(doc, state);
     const html = render(state, view, now(), failure);
@@ -48,6 +62,7 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
     const scrolled = root.querySelector(".list")?.scrollTop ?? 0;
     root.innerHTML = html;
     lastHtml = html;
+    applyFilter();
     const list = root.querySelector(".list");
     if (list) list.scrollTop = scrolled; // a redraw must not jump a long list back to the top
     const next = sel ? root.querySelector<HTMLElement>(sel) : null;
@@ -75,8 +90,45 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
     }
   };
   const fire = (req: Request) => void run(req);
+  const passphrase = () => root.querySelector<HTMLInputElement>("#pass")?.value ?? "";
+  const showError = (e: unknown) => {
+    failure = e instanceof Error ? e.message : String(e);
+    draw();
+  };
+
+  root.addEventListener("input", (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.id !== "find") return;
+    query = t.value;
+    applyFilter();
+  });
+
+  let drag = "";
+  const rowOf = (e: Event) => (e.target as Element).closest<HTMLElement>("[data-row]")?.dataset.row ?? "";
+  root.addEventListener("dragstart", (e) => (drag = rowOf(e)));
+  root.addEventListener("dragover", (e) => {
+    if (drag && rowOf(e)) e.preventDefault();
+  });
+  root.addEventListener("drop", (e) => {
+    const order = state.accounts.map((a) => a.id);
+    const to = order.indexOf(rowOf(e));
+    if (!drag || to < 0) return;
+    e.preventDefault();
+    order.splice(to, 0, ...order.splice(order.indexOf(drag), 1));
+    drag = "";
+    fire({ type: "account:reorder", order });
+  });
 
   root.addEventListener("click", (e) => {
+    const mail = (e.target as Element).closest<HTMLElement>(".row .email");
+    if (mail) {
+      const text = state.accounts.find((a) => a.id === mail.closest<HTMLElement>(".row")?.dataset.id)?.email ?? "";
+      void navigator.clipboard.writeText(text).then(() => {
+        mail.textContent = "Copied";
+        setTimeout(() => (mail.textContent = text), 1000);
+      });
+      return;
+    }
     const el = (e.target as Element | null)?.closest<HTMLElement>("[data-action]");
     if (!el || (el instanceof HTMLButtonElement && el.disabled)) return;
     const id = el.dataset.id ?? "";
@@ -160,13 +212,21 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
           draw();
         }
         break;
+      case "export":
+        send({ type: "backup:export", passphrase: passphrase() }).then((data) => {
+          const a = doc.createElement("a");
+          a.href = URL.createObjectURL(new Blob([data as string]));
+          a.download = "claude-accounts.backup";
+          a.click();
+        }, showError);
+        break;
       case "pref": {
-        const pref = el.dataset.pref as "theme" | "style";
-        fire({ type: "prefs:update", patch: { [pref]: el.dataset.value } as Partial<Prefs> });
+        const pref = el.dataset.pref as "theme" | "style" | "scene" | "nudgeAt";
+        fire({ type: "prefs:update", patch: { [pref]: pref === "nudgeAt" ? Number(el.dataset.value) : el.dataset.value } as Partial<Prefs> });
         break;
       }
       case "toggle": {
-        const pref = el.dataset.pref as "inPageSwitcher" | "badge";
+        const pref = el.dataset.pref as "inPageSwitcher" | "badge" | "compact" | "recent";
         fire({ type: "prefs:update", patch: { [pref]: !state.prefs[pref] } });
         break;
       }
@@ -177,6 +237,8 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
     const el = e.target as HTMLInputElement;
     const file = el.files?.[0];
     const kind = el.dataset.action;
+    if (kind === "blur" || kind === "dim") fire({ type: "prefs:update", patch: { [kind]: Number(el.value) } });
+    if (file && kind === "import") void file.text().then((data) => run({ type: "backup:import", passphrase: passphrase(), data }));
     if (file && (kind === "avatar" || kind === "background")) {
       const id = el.dataset.id ?? "";
       shrink(file, kind === "avatar").then(
@@ -187,11 +249,29 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
         },
       );
     }
+    if (el.dataset.action === "note" && el.dataset.id) fire({ type: "account:update", accountId: el.dataset.id, patch: { note: el.value } });
     if (el.dataset.action === "rename" && el.dataset.id) fire({ type: "account:update", accountId: el.dataset.id, patch: { label: el.value } });
   });
 
   doc.addEventListener("keydown", (e) => {
     if (view.screen !== "list" || state.add.phase !== "idle" || e.ctrlKey || e.metaKey || e.altKey || isEditable(e.target)) return;
+    const rows = [...root.querySelectorAll<HTMLElement>(".card:not([hidden]) .row")];
+    const at = rows.indexOf(doc.activeElement as HTMLElement);
+    const step = e.key === "ArrowDown" || e.key === "j" ? 1 : e.key === "ArrowUp" || e.key === "k" ? -1 : 0;
+    const id = rows[at]?.dataset.id;
+    if (step) {
+      e.preventDefault();
+      rows[Math.max(0, Math.min(rows.length - 1, at + step))]?.focus();
+    } else if (e.key === "/") {
+      e.preventDefault();
+      root.querySelector<HTMLElement>("#find")?.focus();
+    } else if (e.key === "p" && id) fire({ type: "private:open", accountId: id });
+    else if (e.key === "e" && id) {
+      e.preventDefault();
+      view.screen = "manage";
+      draw();
+      root.querySelector<HTMLElement>(`[data-action="note"][data-id="${id}"]`)?.focus();
+    }
     const m = /^Digit([1-9])$/.exec(e.code);
     const a = m ? state.accounts[Number(m[1]) - 1] : undefined;
     if (a && a.status === "ok") fire({ type: "switch", accountId: a.id });

@@ -9,6 +9,7 @@ export const test = base.extend<{ context: BrowserContext; extensionId: string }
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cas-e2e-"));
     const context = await chromium.launchPersistentContext(userDataDir, {
       channel: "chromium",
+      ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), // use a specific Chromium build
       headless: !process.env.HEADED,
       args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
       ...(deviceScaleFactor ? { deviceScaleFactor } : {}), // test.use({ deviceScaleFactor: 2 }) for crisp store screenshots

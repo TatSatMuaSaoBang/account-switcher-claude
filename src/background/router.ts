@@ -1,5 +1,6 @@
 import { CLAUDE_TAB_PATTERN } from "../shared/env";
 import type { Push, Reply, Request } from "../shared/messages";
+import { seal, unseal } from "./backup";
 import { parseResourceUrl } from "../shared/resourceKey";
 import type { UiState, UsageSnapshot } from "../shared/types";
 import { orderedAccounts, toPublic, type AccountStore } from "./accounts";
@@ -16,6 +17,11 @@ export interface RouterDeps {
   usage: Pick<UsageService, "all" | "refreshActive" | "updateBadge" | "forget">;
   broadcast(): Promise<void>;
   openPrivate?(accountId: string): Promise<void>;
+  privateIdle?(): Promise<void>;
+  privateTracked?(): Promise<boolean>;
+  privateReport?(tabId: number, accountId: string | null): Promise<"signedOut" | null>;
+  setError?(message: string): void;
+  privateAccount?(): Promise<string | null>;
   lastSwitch(): UiState["lastSwitch"];
   lastError(): string | null;
 }
@@ -33,6 +39,10 @@ const REQUEST_TYPES: Record<Request["type"], true> = {
   "account:reorder": true,
   "prefs:update": true,
   "private:open": true,
+  "private:hello": true,
+  "backup:export": true,
+  "backup:import": true,
+  "private:report": true,
   "rescue:get": true,
   "rescue:openAs": true,
 };
@@ -44,11 +54,13 @@ const PAGE_REQUESTS: ReadonlySet<Request["type"]> = new Set<Request["type"]>([
   "switch",
   "addAccount:start",
   "rescue:openAs",
+  "private:hello",
+  "private:report",
 ]);
 
 /** Who sent a request: the subset of chrome.runtime.MessageSender the router looks at. */
 export interface Sender {
-  tab?: { id?: number };
+  tab?: { id?: number; incognito?: boolean };
   url?: string;
 }
 
@@ -72,7 +84,9 @@ export async function buildUiState(deps: RouterDeps): Promise<UiState> {
     const snap = all[a.id];
     if (snap) usage[a.id] = snap;
   }
+  const privateId = await deps.privateAccount?.();
   return {
+    ...(privateId ? { privateId } : {}),
     accounts,
     activeId: s.activeId,
     prefs: s.prefs,
@@ -110,6 +124,7 @@ export function createRouter(deps: RouterDeps) {
   };
   /** The add flow and the Switcher queue separately: let a running switch finish verifying before the add flow touches cookies. */
   const afterSwitch = async (fn: () => Promise<void>): Promise<void> => {
+    await deps.privateIdle?.(); // opening a private window reads the normal cookies: don't change them meanwhile
     await deps.switcher.idle();
     await fn();
   };
@@ -129,6 +144,7 @@ export function createRouter(deps: RouterDeps) {
         return ok(await buildUiState(deps));
       }
       case "switch":
+        await deps.privateIdle?.();
         await cancelPendingAdd();
         void deps.switcher.switchTo(req.accountId); // the background owns the flow; UI follows broadcasts
         return ok(null);
@@ -143,6 +159,7 @@ export function createRouter(deps: RouterDeps) {
       case "account:update":
         return mutate(async () => {
           if (req.patch.label !== undefined) await deps.store.rename(req.accountId, req.patch.label);
+          if (req.patch.note !== undefined) await deps.store.setNote(req.accountId, req.patch.note);
           if (req.patch.color !== undefined) await deps.store.setColor(req.accountId, req.patch.color);
           if (req.patch.avatar !== undefined) await deps.store.setAvatar(req.accountId, req.patch.avatar);
         });
@@ -162,13 +179,32 @@ export function createRouter(deps: RouterDeps) {
         await deps.switcher.idle();
         await deps.openPrivate?.(req.accountId);
         return ok(null);
+      case "private:hello":
+        return ok(sender.tab?.incognito ? ((await deps.privateTracked?.()) ?? false) : false);
+      case "private:report": {
+        if (!sender.tab?.incognito || sender.tab.id === undefined) return fail("Only a private tab can report its login");
+        await deps.switcher.idle();
+        if ((await deps.privateReport?.(sender.tab.id, req.accountId)) === "signedOut") {
+          deps.setError?.("That account is signed out — sign in again.");
+          await deps.broadcast();
+        }
+        return ok((req.accountId ? (await deps.store.get(req.accountId))?.color : null) ?? null);
+      }
+      case "backup:export":
+        return ok(await seal(await deps.store.list(), req.passphrase));
+      case "backup:import": {
+        const added = await deps.store.merge(await unseal(req.data, req.passphrase));
+        await deps.broadcast();
+        return ok(added);
+      }
       case "rescue:get": {
         const tabId = sender.tab?.id;
-        return ok(tabId === undefined ? null : await deps.rescue.info(tabId));
+        return ok(tabId === undefined ? null : (await deps.rescue.info(tabId)) ?? (await deps.rescue.remembered(sender.url ?? "")));
       }
       case "rescue:openAs":
         // Only the resource the sender's page shows. Not the tracked miss: that is lost when the service worker restarts.
         if (parseResourceUrl(sender.url ?? "")?.key !== req.resourceKey) return fail("Nothing to open on this tab");
+        await deps.privateIdle?.();
         await cancelPendingAdd();
         void openAs(deps.store, (id) => deps.switcher.switchTo(id), req.resourceKey, req.accountId).catch(() =>
           console.warn("Open as failed"),

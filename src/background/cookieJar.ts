@@ -42,8 +42,8 @@ async function claudeCookies(storeId?: string): Promise<chrome.cookies.Cookie[]>
   return all.filter((c) => !PRESERVED_COOKIES.has(c.name));
 }
 
-export async function snapshot(): Promise<StoredCookie[]> {
-  return (await claudeCookies()).map(toStored);
+export async function snapshot(storeId?: string): Promise<StoredCookie[]> {
+  return (await claudeCookies(storeId)).map(toStored);
 }
 
 export async function clear(storeId?: string): Promise<number> {

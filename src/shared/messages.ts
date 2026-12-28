@@ -8,16 +8,20 @@ export type Request =
   | { type: "addAccount:cancel" }
   | { type: "addAccount:resolveMismatch"; addAsNew: boolean }
   | { type: "addAccount:dismiss" }
-  | { type: "account:update"; accountId: string; patch: { label?: string; color?: number; avatar?: string | null } }
+  | { type: "account:update"; accountId: string; patch: { label?: string; color?: number; note?: string; avatar?: string | null } }
   | { type: "account:remove"; accountId: string }
   | { type: "account:reorder"; order: string[] }
   | { type: "prefs:update"; patch: Partial<Prefs> }
   | { type: "private:open"; accountId: string }
+  | { type: "private:hello" }
+  | { type: "backup:export"; passphrase: string }
+  | { type: "backup:import"; passphrase: string; data: string }
+  | { type: "private:report"; accountId: string | null }
   | { type: "rescue:get" }
   | { type: "rescue:openAs"; accountId: string; resourceKey: string };
 
 /** Background → UI broadcasts. */
-export type Push = { type: "state"; state: UiState } | { type: "rescue:show"; rescue: RescueInfo };
+export type Push = { type: "state"; state: UiState } | { type: "rescue:show"; rescue: RescueInfo } | { type: "private:check" };
 
 export type Reply<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
 

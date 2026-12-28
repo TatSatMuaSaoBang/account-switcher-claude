@@ -45,18 +45,19 @@
       <h2>What it stores</h2>
       <p>The extension keeps its data in <code>chrome.storage.local</code>, its private storage inside your Chrome profile:</p>
       <ul>
-        <li><b>For each account you save:</b> its claude.ai cookies, including the session cookie that keeps you signed in; the details claude.ai reports for it (email address, name, organization id and plan); and the label and colour you give it.</li>
+        <li><b>For each account you save:</b> its claude.ai cookies, including the session cookie that keeps you signed in; the details claude.ai reports for it (email address, name, organization id and plan); and the label, colour and note you give it.</li>
         <li><b>Usage snapshots:</b> for each saved account, how much of each claude.ai usage limit is used and when it resets, so the popup can show it.</li>
         <li><b>"Open as" choices:</b> when you open a claude.ai link in another account, the link's id (for example <code>artifact:…</code>) and the account you chose, so it's offered first next time. Only the 500 most recent are kept.</li>
         <li><b>Your preferences:</b> theme, style, and whether the in-page switcher and the usage badge are on.</li>
       </ul>
       <p>While you add an account, the login you were using is kept in <code>chrome.storage.session</code> (in memory, cleared when Chrome closes) so Cancel can restore it.</p>
-      <p>Like all extension storage, it is <b>not encrypted at rest</b>: Chrome keeps it as files in your profile folder. Websites and other extensions can't read it, but anyone or any program with access to your computer account could, just as they could read your browser's own cookies. It is never synced to your Google account or to other devices.</p>
+      <p>Like all extension storage, it is <b>not encrypted at rest</b>: Chrome keeps it as files in your profile folder. Websites and other extensions can't read it, but anyone or any program with access to your computer account could, just as they could read your browser's own cookies. It is never synced to your Google account or to other devices. A backup file is written only when you press Export, encrypted with your passphrase.</p>
 
       <h2>What it sends, and to whom</h2>
       <p>The extension only sends requests to <code>https://claude.ai</code>, from your browser:</p>
       <ul>
         <li>When you add or switch an account, it asks claude.ai who is signed in (<code>/api/bootstrap</code>) to confirm the login.</li>
+        <li>In private windows you opened from the popup, it asks claude.ai who is signed in there, and if claude.ai has renewed that account’s session, it keeps the new one. Private windows you sign in to yourself are not saved.</li>
         <li>To show usage, it asks claude.ai for the active account's usage limits (<code>/api/organizations/…/usage</code>) when you open the popup, after a switch and every 15 minutes.</li>
       </ul>
       <p>These are the same kind of requests claude.ai's own pages make, sent with the claude.ai cookies in your browser. To switch, the extension puts the saved claude.ai cookies of the chosen account in your browser and reloads your claude.ai tabs.</p>
