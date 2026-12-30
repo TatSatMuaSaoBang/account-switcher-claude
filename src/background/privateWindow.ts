@@ -7,6 +7,11 @@ import { loginUrl, PRESERVED_COOKIES, SESSION_COOKIE } from "./claudeApi";
 
 const KEY = "cas:private-tabs";
 const CLAUDE_PATTERN = CLAUDE_TAB_PATTERN;
+const CLAUDE_SUBDOMAIN_PATTERN = CLAUDE_HOST === "localhost" ? null : `${new URL(CLAUDE_ORIGIN).protocol}//*.${CLAUDE_HOST}/*`;
+const FETCH_PATTERNS = [CLAUDE_PATTERN, ...(CLAUDE_SUBDOMAIN_PATTERN ? [CLAUDE_SUBDOMAIN_PATTERN] : [])].flatMap((urlPattern) => [
+  { urlPattern, requestStage: "Request" as const },
+  { urlPattern, requestStage: "Response" as const },
+]);
 
 interface PrivateTab {
   tabId: number;
@@ -68,7 +73,8 @@ function parseSetCookie(raw: string, responseUrl: string, nowMs: number): Parsed
   } catch {
     return null;
   }
-  if (url.origin !== CLAUDE_ORIGIN || !isClaudeHost(url.hostname)) return null;
+  const baseOrigin = new URL(CLAUDE_ORIGIN);
+  if (url.protocol !== baseOrigin.protocol || !isClaudeHost(url.hostname) || (baseOrigin.port && url.port !== baseOrigin.port)) return null;
 
   const parts = raw.split(";");
   const first = (parts.shift() ?? "").trim();
@@ -318,18 +324,18 @@ class PrivateTabManager {
     }
     await chrome.debugger.sendCommand(target, "Network.enable");
     await chrome.debugger.sendCommand(target, "Network.setBypassServiceWorker", { bypass: true });
-    await chrome.debugger.sendCommand(target, "Fetch.enable", {
-      patterns: [
-        { urlPattern: CLAUDE_PATTERN, requestStage: "Request" },
-        { urlPattern: CLAUDE_PATTERN, requestStage: "Response" },
-      ],
-    });
+    await chrome.debugger.sendCommand(target, "Fetch.enable", { patterns: FETCH_PATTERNS });
     if (targetType === "page" || targetType === "iframe") {
       await chrome.debugger.sendCommand(target, "Target.setAutoAttach", {
         autoAttach: true,
         waitForDebuggerOnStart: false,
         flatten: true,
-        filter: [{ type: "iframe", exclude: false }, { type: "other", exclude: true }],
+        filter: [
+          { type: "iframe", exclude: false },
+          { type: "worker", exclude: false },
+          { type: "shared_worker", exclude: false },
+          { type: "other", exclude: true },
+        ],
       });
     }
   }
