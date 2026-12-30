@@ -259,7 +259,7 @@ chrome.runtime.onStartup.addListener(() => {
   void tracker.reconcileAll().catch(() => undefined);
   void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => undefined);
 });
-chrome.runtime.onInstalled.addListener((details) => {
+chrome.runtime.onInstalled.addListener((details = { reason: "install" } as chrome.runtime.InstalledDetails) => {
   restoreBadge();
   void handleInstalled(details).then(broadcast).catch(() => console.warn("Could not finish extension migrations"));
   void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => undefined);
