@@ -170,6 +170,7 @@ export class AccountStore {
     await this.update((s) => {
       for (const a of list) {
         if (typeof a?.id !== "string" || typeof a.email !== "string" || !Array.isArray(a.cookies)) continue;
+        if (typeof a.savedAt !== "number" || !Number.isFinite(a.savedAt)) continue;
         const prev = s.accounts[a.id];
         if (prev && prev.savedAt >= a.savedAt) continue;
         const { avatar, ...rest } = a;
