@@ -8,6 +8,10 @@ import type { AddAccountFlow } from "./addAccount";
 import { openAs, type RescueTracker } from "./rescue";
 import type { Switcher } from "./switcher";
 import { USAGE_MAX_AGE_MS, type UsageService } from "./usage";
+import { buildUsageCsv, createFullBackup, downloadTextFile, restoreFullBackup } from "./fileBackup";
+import { UsageTracker } from "./usageTracker";
+import { ServiceHealthTracker } from "./serviceHealth";
+import { checkLatestRelease, restorePreUpdateBackup, UPDATE_INFO_KEY } from "./updater";
 
 export interface RouterDeps {
   store: AccountStore;
@@ -15,6 +19,9 @@ export interface RouterDeps {
   addFlow: AddAccountFlow;
   rescue: RescueTracker;
   usage: Pick<UsageService, "all" | "refreshActive" | "updateBadge" | "forget">;
+  tracker: UsageTracker;
+  serviceHealth: ServiceHealthTracker;
+  area: chrome.storage.StorageArea;
   broadcast(): Promise<void>;
   openPrivate?(accountId: string): Promise<void>;
   privateIdle?(): Promise<void>;
@@ -42,6 +49,15 @@ const REQUEST_TYPES: Record<Request["type"], true> = {
   "private:hello": true,
   "backup:export": true,
   "backup:import": true,
+  "usage:getAll": true,
+  "usage:cooldown": true,
+  "usage:resetWindow": true,
+  "usage:setMeta": true,
+  "backup:exportFull": true,
+  "backup:importFull": true,
+  "backup:exportCsv": true,
+  "update:check": true,
+  "update:restorePreUpdate": true,
   "private:report": true,
   "rescue:get": true,
   "rescue:openAs": true,
@@ -85,8 +101,18 @@ export async function buildUiState(deps: RouterDeps): Promise<UiState> {
     if (snap) usage[a.id] = snap;
   }
   const privateId = await deps.privateAccount?.();
+  const [activity, activityDigest, serviceHealth] = await Promise.all([
+    deps.tracker.getAllSummaries(),
+    deps.tracker.digest(accounts.length),
+    deps.serviceHealth.all(),
+  ]);
+  const updateInfo = (await deps.area.get(UPDATE_INFO_KEY))[UPDATE_INFO_KEY] as UiState["updateInfo"];
   return {
     ...(privateId ? { privateId } : {}),
+    activity,
+    activityDigest,
+    serviceHealth,
+    ...(updateInfo ? { updateInfo } : {}),
     accounts,
     activeId: s.activeId,
     prefs: s.prefs,
@@ -167,6 +193,8 @@ export function createRouter(deps: RouterDeps) {
         return mutate(async () => {
           await deps.store.remove(req.accountId);
           await deps.usage.forget(req.accountId);
+          await deps.tracker.forget(req.accountId);
+          await deps.serviceHealth.clear(req.accountId);
         });
       case "account:reorder":
         return mutate(() => deps.store.reorder(req.order));
@@ -197,6 +225,27 @@ export function createRouter(deps: RouterDeps) {
         await deps.broadcast();
         return ok(added);
       }
+      case "usage:getAll":
+        return ok({ summaries: await deps.tracker.getAllSummaries(), digest: await deps.tracker.digest((await deps.store.list()).length) });
+      case "usage:cooldown":
+        return mutate(() => deps.tracker.setCooldown(req.accountId, req.durationMs));
+      case "usage:resetWindow":
+        return mutate(() => deps.tracker.resetWindow(req.accountId));
+      case "usage:setMeta":
+        return mutate(() => deps.tracker.setMeta(req.accountId, req.patch));
+      case "backup:exportFull":
+        return ok(await createFullBackup(deps.store, deps.area, deps.tracker, req.passphrase));
+      case "backup:importFull": {
+        const result = await restoreFullBackup(deps.store, deps.area, deps.tracker, req.data, req.passphrase);
+        await deps.broadcast();
+        return ok(result);
+      }
+      case "backup:exportCsv":
+        return ok(await downloadTextFile(await buildUsageCsv(deps.tracker), "claude-usage.csv", "text/csv;charset=utf-8"));
+      case "update:check":
+        return ok(await checkLatestRelease(deps.area));
+      case "update:restorePreUpdate":
+        return ok(await restorePreUpdateBackup(deps.area));
       case "rescue:get": {
         const tabId = sender.tab?.id;
         return ok(tabId === undefined ? null : (await deps.rescue.info(tabId)) ?? (await deps.rescue.remembered(sender.url ?? "")));
