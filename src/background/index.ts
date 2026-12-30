@@ -62,16 +62,21 @@ const refreshUsageAndBroadcast = () =>
     .catch(() => console.warn("Could not send the latest state"));
 
 const switcher = new Switcher(switchDeps, (switchingTo, result) => {
-  if (switchingTo !== null) lastError = null;
+  if (switchingTo !== null) {
+    lastError = null;
+    void tracker.setActive(null, null).catch(() => undefined);
+  }
   if (result?.status === "switched") {
     lastSwitch = { accountId: result.accountId, reloadedTabs: result.reloadedTabs, at: now() };
     void tracker.recordSwitch(result.accountId).catch(() => console.warn("Could not record account switch"));
-    void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => undefined);
+    void refreshForegroundActivity().catch(() => undefined);
+    void refreshForegroundActivity().catch(() => undefined);
     refreshUsageAndBroadcast();
     return;
   }
   if (result?.status === "signedOut") lastError = "That account is signed out — sign in again.";
   if (result?.status === "error") lastError = result.message;
+  void refreshForegroundActivity().catch(() => undefined);
   pushState();
 });
 
@@ -83,6 +88,8 @@ const addFlow = new AddAccountFlow(
     closeTab: (id) => chrome.tabs.remove(id),
   },
   (s) => {
+    if (s.phase !== "idle") void tracker.setActive(null, null).catch(() => undefined);
+    else void refreshForegroundActivity().catch(() => undefined);
     if (s.phase === "saved") {
       lastError = null;
       refreshUsageAndBroadcast();
@@ -172,6 +179,11 @@ async function setFocusedTab(tabId: number | undefined): Promise<void> {
   await tracker.setActive(state.activeId, tabId);
 }
 
+async function refreshForegroundActivity(): Promise<void> {
+  const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  await setFocusedTab(tabs[0]?.id);
+}
+
 chrome.tabs.onActivated.addListener((info) => {
   void setFocusedTab(info.tabId).catch(() => console.warn("Could not update active Claude dwell timer"));
 });
@@ -203,7 +215,7 @@ chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
     if (details.method !== "POST" || !details.url.includes("/completion") || details.tabId < 0) return;
     void chrome.tabs.get(details.tabId).then(async (tab) => {
-      if (tab.incognito || !isClaudeUrl(tab.url)) return;
+      if (tab.incognito || !isClaudeUrl(tab.url) || switcher.switchingTo !== null || await addFlow.isWaiting()) return;
       const activeId = (await store.load()).activeId;
       if (activeId) await tracker.recordRequest(activeId);
     }).catch(() => undefined);
@@ -274,7 +286,7 @@ const restoreBadge = async (): Promise<void> => {
 chrome.runtime.onStartup.addListener(() => {
   void restoreBadge().catch(() => console.warn("Could not restore the badge on startup"));
   void tracker.reconcileAll().catch(() => undefined);
-  void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => undefined);
+  void refreshForegroundActivity().catch(() => undefined);
 });
 chrome.runtime.onInstalled.addListener((details = { reason: "install" } as chrome.runtime.InstalledDetails) => {
   void restoreBadge().catch(() => console.warn("Could not restore the badge after install"));
