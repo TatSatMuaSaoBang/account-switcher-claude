@@ -150,8 +150,17 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
     </div>`;
   };
 
-  const render = () => {
+  const updateFab = () => {
     host.toggleAttribute("data-privacy", Boolean(state?.prefs.privacyMode));
+    const fab = host.querySelector<HTMLButtonElement>(".cas-dock-fab");
+    if (!fab) return;
+    const health = state?.activeId ? state.serviceHealth?.[state.activeId] : undefined;
+    fab.dataset.health = health?.lastStatus === 429 ? "pause" : health?.challenge ? "caution" : "ok";
+    fab.title = `${activeAccount()?.label ?? "No active account"} · Claude quick dock`;
+    fab.setAttribute("aria-expanded", String(opened));
+  };
+
+  const render = () => {
     const health = state?.activeId ? state.serviceHealth?.[state.activeId] : undefined;
     const healthLevel = health?.lastStatus === 429 ? "pause" : health?.challenge ? "caution" : "ok";
     const accountLabel = activeAccount()?.label ?? "No active account";
@@ -165,6 +174,7 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
         </nav>
         ${tab === "status" ? statusPanel() : tab === "notes" ? notesPanel() : promptsPanel()}
       </section>` : ""}`;
+    updateFab();
   };
 
   host.addEventListener("click", (event) => {
@@ -235,7 +245,11 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
     state = next;
     noteAccountId = next.activeId;
     const activeLabelChanged = previousLabel !== activeAccount()?.label;
-    if (opened && (tab !== "notes" || previousId !== noteAccountId || activeLabelChanged)) render();
+    if (!opened || tab !== "notes" || previousId !== noteAccountId || activeLabelChanged) {
+      render();
+    } else {
+      updateFab();
+    }
     if (opened && tab === "notes" && (previousId !== noteAccountId || activeLabelChanged)) void loadLocal();
   };
   const destroy = () => {
