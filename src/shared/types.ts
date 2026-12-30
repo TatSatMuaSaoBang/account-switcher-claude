@@ -54,6 +54,7 @@ export interface Prefs {
   dim?: number; // wallpaper, %
   background?: string; // data: image behind the popup
   lastBackupAt?: number;
+  privacyMode?: boolean;
 }
 
 export interface RememberedResource {
@@ -135,6 +136,7 @@ export interface UiState {
   activityDigest?: ActivityDigest;
   serviceHealth?: Record<string, ServiceHealthPublic>;
   updateInfo?: UpdateInfoPublic;
+  preUpdateBackupAvailable?: boolean;
 }
 
 export type ResourceKind = "artifact" | "chat" | "project" | "codeArtifact";
