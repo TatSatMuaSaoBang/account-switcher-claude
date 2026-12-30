@@ -137,6 +137,7 @@ export interface UiState {
   serviceHealth?: Record<string, ServiceHealthPublic>;
   updateInfo?: UpdateInfoPublic;
   preUpdateBackupAvailable?: boolean;
+  backupNeedsUpdate?: boolean;
 }
 
 export type ResourceKind = "artifact" | "chat" | "project" | "codeArtifact";
