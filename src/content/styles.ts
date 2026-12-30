@@ -63,3 +63,6 @@ img.avatar { object-fit: cover; }
 .cas-dock-snippet-row { align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--cas-border); }
 .cas-dock-snippet-row span { flex: 1; min-width: 0; max-height: 48px; overflow: hidden; font-size: 11px; }
 `;
+
+.cas-quick-dock[data-privacy] .cas-dock-account, .cas-quick-dock[data-privacy] .cas-dock-stats { filter: blur(4px); transition: filter .12s; }
+.cas-quick-dock[data-privacy]:hover .cas-dock-account, .cas-quick-dock[data-privacy]:hover .cas-dock-stats { filter: none; }
