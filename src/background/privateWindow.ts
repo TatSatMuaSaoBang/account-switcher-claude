@@ -1,7 +1,8 @@
 import type { SwitchDeps } from "./switcher";
 import type { StoredCookie } from "../shared/types";
 import { createSerialQueue } from "./serial";
-import { hostMatchesClaude, hasLiveSession } from "./cookieJar";
+import { hasLiveSession } from "./cookieJar";
+import { hostMatchesClaude } from "./claudeApi";
 import { loginUrl, PRESERVED_COOKIES, SESSION_COOKIE } from "./claudeApi";
 
 const KEY = "cas:private-tabs";
@@ -185,6 +186,7 @@ function buildPreScript(accountId: string, cookies: StoredCookie[]): string {
     "    } catch {}",
     "  };",
     "  try { patchStorage(window.localStorage); patchStorage(window.sessionStorage); } catch {}",
+    "  try { const sw=navigator.serviceWorker; if(sw) Object.defineProperty(Object.getPrototypeOf(sw), \"register\", {configurable:true,value:()=>Promise.reject(new DOMException(\"Service workers are disabled in isolated Claude tabs\",\"SecurityError\"))}); } catch {}",
     "  try {",
     "    const idb = window.indexedDB;",
     "    const open = idb.open.bind(idb);",
@@ -306,9 +308,10 @@ class PrivateTabManager {
   private async installTarget(target: DebugTarget, container: PrivateTab, targetType: string): Promise<void> {
     if (targetType === "page" || targetType === "iframe") {
       await chrome.debugger.sendCommand(target, "Page.enable");
-      await chrome.debugger.sendCommand(target, "Page.addScriptToEvaluateOnNewDocument", {
-        source: buildPreScript(container.accountId, container.cookies),
-      });
+      const source = buildPreScript(container.accountId, container.cookies);
+      await chrome.debugger.sendCommand(target, "Page.addScriptToEvaluateOnNewDocument", { source });
+      // Rehydration attaches to an already-loaded tab; apply the shim to its current document too.
+      await chrome.debugger.sendCommand(target, "Runtime.evaluate", { expression: source, returnByValue: true });
     }
     await chrome.debugger.sendCommand(target, "Network.enable");
     await chrome.debugger.sendCommand(target, "Network.setBypassServiceWorker", { bypass: true });
@@ -395,7 +398,7 @@ class PrivateTabManager {
       }
       const parsed = parseSetCookie(header.value, paused.request.url, this.deps.now());
       if (!parsed) {
-        kept.push(header);
+        // Unknown or malformed cookies must never fall through into the shared Incognito jar.
         continue;
       }
       container.cookies = applyCookie(container.cookies, parsed);
