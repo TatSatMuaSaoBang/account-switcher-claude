@@ -29,6 +29,15 @@ function promptText(target: EventTarget | null): string {
   return "";
 }
 
+function currentComposerDraft(doc: Document, excludedHost: Element): string {
+  const candidates = [
+    ...doc.querySelectorAll<HTMLElement>('textarea, [contenteditable="true"]'),
+  ].filter((el) => !excludedHost.contains(el) && el.getClientRects().length > 0);
+  const target = candidates.find((el) => el.classList.contains("ProseMirror")) ?? candidates[0];
+  if (!target) return "";
+  return target instanceof HTMLTextAreaElement ? target.value.trim() : (target.innerText ?? target.textContent ?? "").trim();
+}
+
 function applyPrompt(doc: Document, text: string): boolean {
   const active = doc.activeElement;
   const candidates = [
@@ -127,13 +136,17 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
     <div class="cas-dock-muted">Saved on this device only.</div>
   </div>`;
 
-  const promptsPanel = (): string => `<div class="cas-dock-panel">
-    <div class="cas-dock-section-title">Previous prompt</div>
-    ${lastPrompt ? `<div class="cas-dock-snippet">${html(lastPrompt.text.slice(0, 500))}</div><button data-insert-last>Insert previous prompt</button>` : '<div class="cas-dock-muted">No prompt captured yet. Press Enter to save a draft before sending.</div>'}
-    <div class="cas-dock-section-title">Saved snippets</div>
-    <button data-save-current>Save previous prompt as snippet</button>
-    ${snippets.map((s) => `<div class="cas-dock-snippet-row"><span>${html(s.text.slice(0, 110))}</span><button data-insert-snippet="${html(s.id)}">Insert</button><button data-delete-snippet="${html(s.id)}" aria-label="Delete snippet">×</button></div>`).join("") || '<div class="cas-dock-muted">No snippets saved.</div>'}
-  </div>`;
+  const promptsPanel = (): string => {
+    const draft = currentComposerDraft(doc, host);
+    return `<div class="cas-dock-panel">
+      <div class="cas-dock-section-title">Current chat draft</div>
+      ${draft ? `<div class="cas-dock-snippet">${html(draft.slice(0, 500))}</div><button data-save-draft>Save current draft as snippet</button>` : '<div class="cas-dock-muted">Focus Claude’s composer and type a draft to save it here.</div>'}
+      <div class="cas-dock-section-title">Previous prompt</div>
+      ${lastPrompt ? `<div class="cas-dock-snippet">${html(lastPrompt.text.slice(0, 500))}</div><button data-insert-last>Insert previous prompt</button><button data-save-current>Save previous prompt as snippet</button>` : '<div class="cas-dock-muted">Press Enter in the Claude composer to capture the previous prompt before it is sent.</div>'}
+      <div class="cas-dock-section-title">Saved snippets</div>
+      ${snippets.map((s) => `<div class="cas-dock-snippet-row"><span>${html(s.text.slice(0, 110))}</span><button data-insert-snippet="${html(s.id)}">Insert</button><button data-delete-snippet="${html(s.id)}" aria-label="Delete snippet">×</button></div>`).join("") || '<div class="cas-dock-muted">No snippets saved.</div>'}
+    </div>`;
+  };
 
   const render = () => {
     host.toggleAttribute("data-privacy", Boolean(state?.prefs.privacyMode));
@@ -150,7 +163,7 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
   };
 
   host.addEventListener("click", (event) => {
-    const target = (event.target as Element | null)?.closest<HTMLElement>("[data-dock-toggle],[data-dock-close],[data-tab],[data-note-mode],[data-cool],[data-reset-window],[data-insert-last],[data-save-current],[data-insert-snippet],[data-delete-snippet]");
+    const target = (event.target as Element | null)?.closest<HTMLElement>("[data-dock-toggle],[data-dock-close],[data-tab],[data-note-mode],[data-cool],[data-reset-window],[data-insert-last],[data-save-current],[data-save-draft],[data-insert-snippet],[data-delete-snippet]");
     if (!target) return;
     if (target.hasAttribute("data-dock-toggle") || target.hasAttribute("data-dock-close")) {
       opened = target.hasAttribute("data-dock-toggle") ? !opened : false;
@@ -170,6 +183,13 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
       void send({ type: "usage:resetWindow", accountId: state.activeId }).catch(() => undefined);
     } else if (target.hasAttribute("data-insert-last") && lastPrompt) {
       applyPrompt(doc, lastPrompt.text);
+    } else if (target.hasAttribute("data-save-draft")) {
+      const draft = currentComposerDraft(doc, host);
+      if (draft) {
+        const snippet = { id: crypto.randomUUID(), text: draft.slice(0, 20_000), createdAt: Date.now() };
+        snippets = [...snippets, snippet].slice(-30);
+        void chrome.storage.local.set({ [SNIPPETS_KEY]: snippets }).then(render);
+      }
     } else if (target.hasAttribute("data-save-current") && lastPrompt?.text) {
       const snippet = { id: crypto.randomUUID(), text: lastPrompt.text.slice(0, 20_000), createdAt: Date.now() };
       snippets = [...snippets, snippet].slice(-30);
