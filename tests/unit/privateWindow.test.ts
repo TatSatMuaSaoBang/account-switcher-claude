@@ -154,6 +154,15 @@ describe("per-tab private containers", () => {
     expect(await privateAccountIds()).toEqual([B]);
   });
 
+  it("closes the tab if its debugger session is canceled by the user", async () => {
+    await openPrivate(h.deps, A);
+    const [tab] = privateTabs();
+    h.fake.debuggerOnDetach.emit({ tabId: tab!.id }, "canceled_by_user");
+    await vi.waitFor(() => expect(h.fake.tabMap.has(tab!.id)).toBe(false));
+    await privateIdle();
+    expect(await privateTracked(tab!.id)).toBe(false);
+  });
+
   it("removes a tab's container when that tab closes", async () => {
     await openPrivate(h.deps, A);
     const [tab] = privateTabs();
