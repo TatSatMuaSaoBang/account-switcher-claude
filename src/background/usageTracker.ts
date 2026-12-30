@@ -68,6 +68,10 @@ export interface UsageDigest {
 const queue = createSerialQueue();
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const safeCount = (value: unknown): number => finite(value) ? Math.max(0, Math.floor(value)) : 0;
+const dayOrdinal = (day: string): number => {
+  const [year, month, date] = day.split("-").map(Number);
+  return Date.UTC(year ?? 1970, (month ?? 1) - 1, date ?? 1) / 86_400_000;
+};
 
 export function localDay(nowMs: number): string {
   const d = new Date(nowMs);
@@ -150,7 +154,7 @@ export function reconcileRecord(record: AccountUsageRecord, nowMs: number): Acco
     record.today = emptyBucket(today);
   }
   for (const key of Object.keys(record.history)) {
-    const age = Math.floor((Date.parse(`${today}T12:00:00`) - Date.parse(`${key}T12:00:00`)) / 86_400_000);
+    const age = dayOrdinal(today) - dayOrdinal(key);
     if (!Number.isFinite(age) || age < 1 || age > HISTORY_DAYS) delete record.history[key];
   }
   const w = record.window;
