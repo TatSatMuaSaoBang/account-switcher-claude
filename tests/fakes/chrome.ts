@@ -247,13 +247,14 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
 
   // --- windows (window 1 is the normal one the tests start in)
   let nextWindowId = 2;
-  const windowMap = new Map<number, { id: number; incognito: boolean }>([[1, { id: 1, incognito: false }]]);
+  const windowMap = new Map<number, { id: number; incognito: boolean; focused: boolean }>([[1, { id: 1, incognito: false, focused: true }]]);
   const windowsOnRemoved = new FakeEvent<(windowId: number) => void>();
   const windowsOnFocusChanged = new FakeEvent<(windowId: number) => void>();
   const windows = {
     WINDOW_ID_NONE: -1,
     async create(p: { url?: string; incognito?: boolean }) {
-      const w = { id: nextWindowId++, incognito: p.incognito ?? false };
+      for (const existing of windowMap.values()) existing.focused = false;
+      const w = { id: nextWindowId++, incognito: p.incognito ?? false, focused: true };
       windowMap.set(w.id, w);
       const tab = addTab(p.url ?? "about:blank", w.id, true, w.incognito);
       return { ...w, tabs: [view(tab)] };
@@ -272,6 +273,10 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
       if (!w) throw new Error(`No window with id: ${id}.`);
       windowMap.delete(id);
       for (const t of [...tabMap.values()]) if (t.windowId === id) tabMap.delete(t.id);
+      if (w.focused) {
+        const next = [...windowMap.values()].at(-1);
+        if (next) next.focused = true;
+      }
       if (w.incognito && ![...windowMap.values()].some((x) => x.incognito)) {
         for (const [key, c] of cookieStore) if (c.storeId === PRIVATE_STORE) cookieStore.delete(key);
       }
@@ -279,6 +284,10 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     },
     onRemoved: windowsOnRemoved,
     onFocusChanged: windowsOnFocusChanged,
+    focus(id: number): void {
+      for (const w of windowMap.values()) w.focused = w.id === id;
+      windowsOnFocusChanged.emit(id);
+    },
   };
   const incognitoAccess = { allowed: true };
   const extension = { isAllowedIncognitoAccess: async () => incognitoAccess.allowed };
