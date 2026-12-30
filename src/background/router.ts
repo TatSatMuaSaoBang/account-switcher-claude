@@ -72,6 +72,8 @@ const PAGE_REQUESTS: ReadonlySet<Request["type"]> = new Set<Request["type"]>([
   "rescue:openAs",
   "private:hello",
   "private:report",
+  "usage:cooldown",
+  "usage:resetWindow",
 ]);
 
 /** Who sent a request: the subset of chrome.runtime.MessageSender the router looks at. */
