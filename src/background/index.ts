@@ -1,4 +1,4 @@
-import { CLAUDE_API_PATTERN, CLAUDE_TAB_PATTERN } from "../shared/env";
+import { CLAUDE_API_PATTERN } from "../shared/env";
 import type { Push, Reply } from "../shared/messages";
 import type { UiState } from "../shared/types";
 import { AccountStore } from "./accounts";
@@ -12,6 +12,7 @@ import { Switcher, reloadClaudeTabs, type SwitchDeps } from "./switcher";
 import { USAGE_ALARM, USAGE_PERIOD_MIN, UsageService } from "./usage";
 import { UsageTracker, USAGE_TICK_ALARM, USAGE_TICK_PERIOD_MIN } from "./usageTracker";
 import { ServiceHealthTracker } from "./serviceHealth";
+import { localDay } from "./usageTracker";
 import { handleInstalled, scheduleUpdateCheck, UPDATE_CHECK_ALARM, checkLatestRelease } from "./updater";
 
 const store = new AccountStore(chrome.storage.local);
@@ -54,6 +55,7 @@ const switcher = new Switcher(switchDeps, (switchingTo, result) => {
   if (result?.status === "switched") {
     lastSwitch = { accountId: result.accountId, reloadedTabs: result.reloadedTabs, at: now() };
     void tracker.recordSwitch(result.accountId).catch(() => console.warn("Could not record account switch"));
+    void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => undefined);
     refreshUsageAndBroadcast();
     return;
   }
@@ -144,10 +146,11 @@ async function setFocusedTab(tabId: number | undefined): Promise<void> {
     return;
   }
   const seen = (await chrome.storage.session.get(SEEN_TABS_KEY))[SEEN_TABS_KEY];
-  const ids = Array.isArray(seen) ? seen.filter((x): x is number => typeof x === "number") : [];
-  if (!ids.includes(tabId)) {
-    ids.push(tabId);
-    await chrome.storage.session.set({ [SEEN_TABS_KEY]: ids.slice(-500) });
+  const keys = Array.isArray(seen) ? seen.filter((x): x is string => typeof x === "string") : [];
+  const seenKey = `${localDay(now())}:${state.activeId}:${tabId}`;
+  if (!keys.includes(seenKey)) {
+    keys.push(seenKey);
+    await chrome.storage.session.set({ [SEEN_TABS_KEY]: keys.slice(-1000) });
     await tracker.recordOpen(state.activeId);
   }
   await tracker.setActive(state.activeId, tabId);
@@ -174,8 +177,8 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   rescue.onTabRemoved(tabId);
   void chrome.storage.session.get(SEEN_TABS_KEY).then(async (got) => {
-    const ids = Array.isArray(got[SEEN_TABS_KEY]) ? (got[SEEN_TABS_KEY] as number[]).filter((id) => id !== tabId) : [];
-    await chrome.storage.session.set({ [SEEN_TABS_KEY]: ids });
+    const keys = Array.isArray(got[SEEN_TABS_KEY]) ? (got[SEEN_TABS_KEY] as unknown[]).filter((key): key is string => typeof key === "string" && !key.endsWith(`:${tabId}`)) : [];
+    await chrome.storage.session.set({ [SEEN_TABS_KEY]: keys });
   }).catch(() => undefined);
 });
 
@@ -245,9 +248,11 @@ const restoreBadge = () => void usage.updateBadge().catch(() => console.warn("Co
 chrome.runtime.onStartup.addListener(() => {
   restoreBadge();
   void tracker.reconcileAll().catch(() => undefined);
+  void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => undefined);
 });
 chrome.runtime.onInstalled.addListener((details) => {
   restoreBadge();
   void handleInstalled(details).then(broadcast).catch(() => console.warn("Could not finish extension migrations"));
+  void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => undefined);
 });
 void handleInstalled({ reason: "install" }).catch(() => undefined);
