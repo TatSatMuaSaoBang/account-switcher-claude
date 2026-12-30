@@ -5,7 +5,7 @@ import { AccountStore } from "./accounts";
 import { AddAccountFlow } from "./addAccount";
 import { fetchUsageJson, whoAmI } from "./claudeApi";
 import * as jar from "./cookieJar";
-import { privateAccountId, onPrivateCookieChanged, onWindowRemoved, openPrivate, privateIdle, privateReport, privateTracked } from "./privateWindow";
+import { privateAccountForTab, privateAccountIds, privatePageCookie, privateReport, privateTracked, openPrivate, privateIdle, rehydratePrivateTabs } from "./privateWindow";
 import { RescueTracker } from "./rescue";
 import { broadcastPush, buildUiState, createRouter, isRequest, refreshUsage, type RouterDeps } from "./router";
 import { Switcher, reloadClaudeTabs, type SwitchDeps } from "./switcher";
@@ -36,8 +36,6 @@ const usage = new UsageService({
 });
 
 const pushState = () => void broadcast().catch(() => console.warn("Could not send the latest state"));
-
-/** The active account changed: fetch its usage. The badge follows the new account even when that fetch fails. */
 const refreshUsageAndBroadcast = () =>
   void refreshUsage(routerDeps, 0)
     .then((fetched) => (fetched ? undefined : usage.updateBadge()))
@@ -46,7 +44,7 @@ const refreshUsageAndBroadcast = () =>
     .catch(() => console.warn("Could not send the latest state"));
 
 const switcher = new Switcher(switchDeps, (switchingTo, result) => {
-  if (switchingTo !== null) lastError = null; // a new attempt replaces the last error
+  if (switchingTo !== null) lastError = null;
   if (result?.status === "switched") {
     lastSwitch = { accountId: result.accountId, reloadedTabs: result.reloadedTabs, at: now() };
     refreshUsageAndBroadcast();
@@ -66,14 +64,13 @@ const addFlow = new AddAccountFlow(
   },
   (s) => {
     if (s.phase === "saved") {
-      lastError = null; // e.g. a signed-out account has just been signed in again
+      lastError = null;
       refreshUsageAndBroadcast();
     } else pushState();
   },
 );
 
 const rescue = new RescueTracker(store);
-
 const routerDeps: RouterDeps = {
   store,
   switcher,
@@ -83,9 +80,11 @@ const routerDeps: RouterDeps = {
   broadcast,
   openPrivate: (id) => openPrivate(switchDeps, id),
   privateIdle,
-  privateAccount: privateAccountId,
+  privateAccountIds,
+  privateAccountForTab,
   privateTracked,
   privateReport: (tabId, accountId) => privateReport(switchDeps, tabId, accountId),
+  privatePageCookie,
   setError: (message) => (lastError = message),
   lastSwitch: () => lastSwitch,
   lastError: () => lastError,
@@ -96,7 +95,6 @@ async function broadcast(): Promise<void> {
   await broadcastPush({ type: "state", state: await buildUiState(routerDeps) });
 }
 
-// Listeners are registered synchronously at top level so Chrome can wake the worker for them.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!isRequest(msg)) return false;
   void handle(msg, sender)
@@ -107,10 +105,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 chrome.cookies.onChanged.addListener((info) => {
   void addFlow.onCookieChanged(info).catch(() => console.warn("Could not check the new claude.ai login"));
-  void onPrivateCookieChanged(info).catch(() => console.warn("Could not check the private login"));
-});
-chrome.windows.onRemoved.addListener(() => {
-  void onWindowRemoved().catch(() => console.warn("Could not check the private windows"));
 });
 
 chrome.webRequest.onCompleted.addListener(
@@ -122,7 +116,7 @@ chrome.webRequest.onCompleted.addListener(
         const info = await rescue.info(tabId);
         if (!info) return;
         const push: Push = { type: "rescue:show", rescue: info };
-        await chrome.tabs.sendMessage(tabId, push).catch(() => undefined); // content script may not be ready yet; it asks on load
+        await chrome.tabs.sendMessage(tabId, push).catch(() => undefined);
       })
       .catch(() => console.warn("Could not check a claude.ai link"));
   },
@@ -143,7 +137,16 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     .catch(() => console.warn("Could not refresh usage"));
 });
 
-// Chrome clears the badge when the browser restarts or the extension is updated: show the stored numbers again.
 const restoreBadge = () => void usage.updateBadge().catch(() => console.warn("Could not update the badge"));
-chrome.runtime.onStartup.addListener(restoreBadge);
-chrome.runtime.onInstalled.addListener(restoreBadge);
+chrome.runtime.onStartup.addListener(() => {
+  restoreBadge();
+  void rehydratePrivateTabs(switchDeps).catch(() => console.warn("Could not restore private Claude tabs"));
+});
+chrome.runtime.onInstalled.addListener(() => {
+  restoreBadge();
+  void rehydratePrivateTabs(switchDeps).catch(() => console.warn("Could not restore private Claude tabs"));
+});
+
+// The account profiles remain in chrome.storage.local across extension updates. The ephemeral
+// per-tab bindings are also stored there so CDP interception can be reattached after an update.
+void rehydratePrivateTabs(switchDeps).catch(() => console.warn("Could not initialize private Claude tabs"));
