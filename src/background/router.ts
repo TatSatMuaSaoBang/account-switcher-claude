@@ -19,6 +19,7 @@ export interface RouterDeps {
   openPrivate?(accountId: string): Promise<void>;
   privateIdle?(): Promise<void>;
   privateTracked?(tabId: number): Promise<boolean>;
+  privateCloseAccount?(accountId: string): Promise<void>;
   privateAccountIds?(): Promise<string[]>;
   privateAccountForTab?(tabId: number): Promise<string | null>;
   privatePageCookie?(tabId: number, raw: string): Promise<void>;
@@ -159,6 +160,7 @@ export function createRouter(deps: RouterDeps) {
         });
       case "account:remove":
         return mutate(async () => {
+          await deps.privateCloseAccount?.(req.accountId);
           await deps.store.remove(req.accountId);
           await deps.usage.forget(req.accountId);
         });
