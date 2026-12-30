@@ -10,9 +10,8 @@ import { RescueTracker } from "./rescue";
 import { broadcastPush, buildUiState, createRouter, isRequest, refreshUsage, type RouterDeps } from "./router";
 import { Switcher, reloadClaudeTabs, type SwitchDeps } from "./switcher";
 import { USAGE_ALARM, USAGE_PERIOD_MIN, UsageService } from "./usage";
-import { UsageTracker, USAGE_TICK_ALARM, USAGE_TICK_PERIOD_MIN } from "./usageTracker";
+import { UsageTracker, USAGE_TICK_ALARM, USAGE_TICK_PERIOD_MIN, localDay } from "./usageTracker";
 import { ServiceHealthTracker } from "./serviceHealth";
-import { localDay } from "./usageTracker";
 import { handleInstalled, scheduleUpdateCheck, UPDATE_CHECK_ALARM, checkLatestRelease } from "./updater";
 
 const store = new AccountStore(chrome.storage.local);
@@ -152,6 +151,11 @@ async function setFocusedTab(tabId: number | undefined): Promise<void> {
     await tracker.setActive(null, null);
     return;
   }
+  const window = await chrome.windows.get(tab.windowId).catch(() => undefined);
+  if (!window?.focused) {
+    await tracker.setActive(null, null);
+    return;
+  }
   const state = await store.load();
   if (!state.activeId) {
     await tracker.setActive(null, null);
@@ -188,6 +192,7 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   rescue.onTabRemoved(tabId);
+  void tracker.clearActiveTab(tabId).catch(() => console.warn("Could not stop the closed tab activity timer"));
   void chrome.storage.session.get(SEEN_TABS_KEY).then(async (got) => {
     const keys = Array.isArray(got[SEEN_TABS_KEY]) ? (got[SEEN_TABS_KEY] as unknown[]).filter((key): key is string => typeof key === "string" && !key.endsWith(`:${tabId}`)) : [];
     await chrome.storage.session.set({ [SEEN_TABS_KEY]: keys });
