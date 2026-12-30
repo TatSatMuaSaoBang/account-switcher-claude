@@ -29,6 +29,7 @@ then pin it. Or by hand:
   Claude login in Incognito at a time.
 - **Link from another account**: a banner offers `Open as …`. The choice is remembered.
 - **Manage**: rename, reorder, colour, pin, tag, set a daily soft cap, use privacy/streamer blur mode, and remove (only forgets it here — never signs it out).
+- **Per-account landing page**: Manage → set an optional Claude project URL; after a normal-window account switch, the active Claude tab opens that project instead of the default page.
 - **Activity and quick dock**: the popup tracks focused time in normal Claude tabs, daily opens, switches and completion requests. A small in-page dock provides status, per-account/universal notes, previous-prompt capture, snippets and manual rest timers. Activity is local analytics, not Claude quota data.
 - **Cooldown and service health**: rest timers are local reminders. A real HTTP 429 is shown with the server's `Retry-After` value when supplied; the extension does not rotate accounts or retry requests to get around server limits.
 - **Encrypted full backup**: Manage → enter a passphrase → Export full. The encrypted JSON includes saved accounts/cookies, local activity, notes and snippets. Import merges data without replacing a newer local account session. CSV export is also available. The passphrase is never saved by the extension.
