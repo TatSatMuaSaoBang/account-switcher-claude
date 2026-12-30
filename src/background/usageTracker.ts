@@ -330,7 +330,7 @@ export class UsageTracker {
       for (const [accountId, record] of Object.entries(state.accounts)) {
         const activeMsToday = record.today.activeMs;
         const cooldown = record.cooldownUntil !== null && record.cooldownUntil > now;
-        const status: UsageSummary["status"] = state.active?.accountId === accountId ? "active" : cooldown ? "cooldown"
+        const status: UsageSummary["status"] = cooldown ? "cooldown" : state.active?.accountId === accountId ? "active"
           : record.today.firstOpenedAt === null ? "unused"
           : activeMsToday < 30 * 60_000 ? "light"
           : activeMsToday < 2 * 60 * 60_000 ? "moderate" : "heavy";
