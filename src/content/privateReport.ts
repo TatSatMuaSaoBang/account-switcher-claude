@@ -18,7 +18,7 @@ export async function reportPrivateLogin(): Promise<void> {
       accountId = null;
     }
     const color = await sendToBackground<number | null>({ type: "private:report", accountId });
-    paintAccent(ensureHost(document), document, color, true);
+    if (color !== null) paintAccent(ensureHost(document), document, color, true);
   };
   const safely = () => void report().catch(() => console.warn("Could not check the private login"));
   chrome.runtime.onMessage.addListener((msg: unknown) => {
