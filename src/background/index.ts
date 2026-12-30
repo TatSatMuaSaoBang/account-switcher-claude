@@ -45,7 +45,7 @@ const pushState = () => void broadcast().catch(() => console.warn("Could not sen
 
 const refreshUsageAndBroadcast = () =>
   void refreshUsage(routerDeps, 0)
-    .then((fetched) => (fetched ? undefined : usage.updateBadge()))
+    .then(() => restoreBadge())
     .catch(() => console.warn("Could not refresh usage"))
     .then(() => broadcast())
     .catch(() => console.warn("Could not send the latest state"));
@@ -238,13 +238,22 @@ chrome.alarms.onAlarm.addListener((alarm) => {
       .then((fetched) => (fetched ? broadcast() : undefined))
       .catch(() => console.warn("Could not refresh usage"));
   } else if (alarm.name === USAGE_TICK_ALARM) {
-    void tracker.reconcileAll().then(broadcast).catch(() => console.warn("Could not update daily activity"));
+    void tracker.reconcileAll().then(restoreBadge).then(broadcast).catch(() => console.warn("Could not update daily activity"));
   } else if (alarm.name === UPDATE_CHECK_ALARM) {
     void checkLatestRelease(chrome.storage.local).then(broadcast).catch(() => console.warn("Could not check release"));
   }
 });
 
-const restoreBadge = () => void usage.updateBadge().catch(() => console.warn("Could not update the badge"));
+const restoreBadge = async (): Promise<void> => {
+  const accountId = (await store.load()).activeId;
+  const summary = accountId ? await tracker.getSummary(accountId) : null;
+  if (summary?.overSoftLimit) {
+    await chrome.action.setBadgeText({ text: "!" });
+    await chrome.action.setBadgeBackgroundColor({ color: "#e5484d" });
+  } else {
+    await usage.updateBadge();
+  }
+};
 chrome.runtime.onStartup.addListener(() => {
   restoreBadge();
   void tracker.reconcileAll().catch(() => undefined);
