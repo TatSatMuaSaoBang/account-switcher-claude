@@ -88,6 +88,14 @@ const cases = {
     const pages = await Promise.all(targets.map((target) => t.browser.attach(target.targetId)));
     const identities = await Promise.all(pages.map((page) => page.eval("document.body.textContent")));
     assert.deepEqual(identities.sort(), ["alice", "bob"]);
+    for (let i = 0; i < pages.length; i++) {
+      const identity = identities[i];
+      await pages[i].eval(`localStorage.setItem("cas-probe", "${identity}"); sessionStorage.setItem("cas-probe", "${identity}"); document.cookie = "cas-probe=${identity}; Path=/";`);
+    }
+    const storageValues = await Promise.all(pages.map((page) => page.eval(`({ local: localStorage.getItem("cas-probe"), session: sessionStorage.getItem("cas-probe"), cookie: document.cookie })`)));
+    assert.deepEqual(storageValues.map((v) => v.local).sort(), ["alice", "bob"]);
+    assert.deepEqual(storageValues.map((v) => v.session).sort(), ["alice", "bob"]);
+    assert.deepEqual(storageValues.map((v) => /cas-probe=([^;]+)/.exec(v.cookie)?.[1]).sort(), ["alice", "bob"]);
     assert.equal(await t.session("private"), null, "account cookies must not enter Chrome's shared Incognito jar");
     assert.equal(await t.session("normal"), "alice");
   },
