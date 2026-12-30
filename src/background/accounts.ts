@@ -63,6 +63,7 @@ function sanitizePrefs(p: Prefs): Prefs {
     badge: Boolean(p.badge),
     ...(p.compact ? { compact: true } : {}),
     ...(p.recent ? { recent: true } : {}),
+    ...(p.privacyMode ? { privacyMode: true } : {}),
     ...(Number(p.blur) > 0 ? { blur: Math.min(20, Number(p.blur)) } : {}),
     ...(Number(p.dim) > 0 ? { dim: Math.min(80, Number(p.dim)) } : {}),
     ...([0, 70, 90].includes(p.nudgeAt ?? -1) ? { nudgeAt: p.nudgeAt } : {}),
