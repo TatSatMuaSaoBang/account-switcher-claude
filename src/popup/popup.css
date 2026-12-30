@@ -121,3 +121,24 @@ html[data-compact] :is(.email, .memo, .ago, .usage) { display: none; }
 html[data-compact] .row .avatar { width: 22px; height: 22px; }
 html[data-bg] body { position: relative; isolation: isolate; overflow: hidden; }
 html[data-bg] body::before { content: ""; position: absolute; inset: -24px; z-index: -1; background: linear-gradient(rgba(0,0,0,var(--dim)), rgba(0,0,0,var(--dim))), var(--wall) center / cover; filter: blur(var(--blur)); }
+
+.toolbar { display: flex; gap: 6px; padding: 6px 8px 2px; }
+.toolbar #find { flex: 1; min-width: 0; margin: 0; }
+.toolbar #sort { width: 118px; min-width: 0; }
+.filter-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px 2px; }
+.chip { border: 1px solid var(--border); border-radius: 12px; padding: 3px 8px; background: var(--surface-2); color: inherit; font: inherit; font-size: var(--fs-xxs); cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--claude-tint); border-color: var(--claude); color: var(--text); }
+.daily-digest, .backup-notice, .update-notice, .health-notice { margin: 6px 8px 0; padding: 6px 8px; border-radius: var(--r-md); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-xs); }
+.backup-notice { border-left: 3px solid var(--warning); }
+.update-notice { border-left: 3px solid var(--claude); }
+.health-notice { border-left: 3px solid var(--error); }
+.backup-notice .btn { margin-left: 5px; }
+.activity { display: block; color: var(--muted); font-size: var(--fs-xxs); font-variant-numeric: tabular-nums; }
+.expiry { display: inline-block; padding: 0 4px; border-radius: 5px; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); font-size: var(--fs-xxs); }
+.card > .pin { position: absolute; top: 10px; right: 66px; padding: 0 5px; min-width: 23px; height: 22px; }
+.backup-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.backup-actions #pass { flex: 1; min-width: 130px; }
+html[data-privacy] .row .label, html[data-privacy] .row .email, html[data-privacy] .row .memo, html[data-privacy] .row .activity, html[data-privacy] .row .usage,
+html[data-privacy] .mrow input[data-action="rename"], html[data-privacy] .mrow input[data-action="note"] { filter: blur(4px); transition: filter .12s; }
+html[data-privacy] .row:hover .label, html[data-privacy] .row:hover .email, html[data-privacy] .row:hover .memo, html[data-privacy] .row:hover .activity, html[data-privacy] .row:hover .usage,
+html[data-privacy] .mrow:hover input[data-action="rename"], html[data-privacy] .mrow:hover input[data-action="note"] { filter: none; }
