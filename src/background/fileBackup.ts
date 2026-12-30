@@ -6,6 +6,7 @@ import type { UsageTracker, UsageTrackerState } from "./usageTracker";
 export const FULL_BACKUP_FORMAT = "cas-full-backup";
 export const FULL_BACKUP_SCHEMA = 2;
 export const LAST_BACKUP_KEY = "cas:backup:last";
+export const LAST_BACKUP_ACCOUNT_IDS_KEY = "cas:backup:lastAccountIds";
 
 export interface FullBackupPayload {
   app: "account-switcher-claude";
@@ -70,7 +71,7 @@ export async function createFullBackup(
     schemaVersion: FULL_BACKUP_SCHEMA,
     encrypted: await sealValue(payload, passphrase),
   };
-  await area.set({ [LAST_BACKUP_KEY]: now });
+  await area.set({ [LAST_BACKUP_KEY]: now, [LAST_BACKUP_ACCOUNT_IDS_KEY]: Object.keys(stored.accounts) });
   await store.updatePrefs({ lastBackupAt: now });
   return JSON.stringify(file, null, 2);
 }
@@ -119,8 +120,10 @@ export async function restoreFullBackup(
     set["cas:prompt:snippets"] = [...new Map(merged.map((item) => [item.id, item])).values()].slice(-30);
   }
   if (Object.keys(set).length) await area.set(set);
-  await area.set({ [LAST_BACKUP_KEY]: Date.now() });
-  await store.updatePrefs({ lastBackupAt: Date.now() });
+  const backedUpAt = Date.now();
+  const mergedStore = await store.load();
+  await area.set({ [LAST_BACKUP_KEY]: backedUpAt, [LAST_BACKUP_ACCOUNT_IDS_KEY]: Object.keys(mergedStore.accounts) });
+  await store.updatePrefs({ lastBackupAt: backedUpAt });
   return { accountsMerged, notesRestored };
 }
 
