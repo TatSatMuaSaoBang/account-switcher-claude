@@ -83,7 +83,7 @@ function renderList(s: UiState, now: number, view: ViewState): string {
       ? `<div class="health-notice">A browser security challenge was returned. Complete it in Claude before retrying.</div>`
       : "";
   const lastBackup = s.prefs.lastBackupAt ?? 0;
-  const accountsAfterBackup = lastBackup > 0 && s.accounts.some((a) => a.savedAt > lastBackup);
+  const accountsAfterBackup = Boolean(s.backupNeedsUpdate);
   const backupOld = !lastBackup || now - lastBackup > 7 * 86_400_000 || accountsAfterBackup;
   const backupNotice = backupOld ? `<div class="backup-notice">Backup reminder: ${accountsAfterBackup ? "an account changed since the last backup." : lastBackup ? "your last backup is over 7 days old." : "no full backup recorded yet."} <button class="btn ghost" data-action="manage">Back up</button></div>` : "";
   const updateNotice = s.updateInfo?.updateAvailable && s.updateInfo.releaseUrl
