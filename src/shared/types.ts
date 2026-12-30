@@ -93,6 +93,34 @@ export interface AddFlowPublic {
   message: string | null;
 }
 
+export interface ActivityPublicSummary {
+  accountId: string;
+  today: { day: string; firstOpenedAt: number | null; lastOpenedAt: number | null; activeMs: number; opens: number; switches: number; requests: number };
+  history: Record<string, { day: string; firstOpenedAt: number | null; lastOpenedAt: number | null; activeMs: number; opens: number; switches: number; requests: number }>;
+  window: { startedAt: number; resetAt: number; count: number } | null;
+  cooldownUntil: number | null;
+  pinned: boolean;
+  dailyLimitMs: number | null;
+  tags: string[];
+  defaultUrl?: string;
+  activeMsToday: number;
+  status: "unused" | "active" | "light" | "moderate" | "heavy" | "cooldown";
+  overSoftLimit: boolean;
+}
+
+export interface ActivityDigest {
+  usedAccounts: number; totalAccounts: number; activeMs: number; readyAccounts: number;
+  opens: number; switches: number; requests: number; day: string;
+}
+
+export interface ServiceHealthPublic {
+  accountId: string; lastStatus: number; lastAt: number; retryAfter: number | null; challenge: boolean; detail: string;
+}
+
+export interface UpdateInfoPublic {
+  checkedAt: number; currentVersion: string; latestVersion: string | null; releaseUrl: string | null; updateAvailable: boolean; error?: string;
+}
+
 export interface UiState {
   accounts: PublicAccount[]; // in display order
   activeId: string | null;
@@ -103,6 +131,10 @@ export interface UiState {
   usage: Record<string, UsageSnapshot>;
   error: string | null;
   privateId?: string; // account loaded in the private jar
+  activity?: Record<string, ActivityPublicSummary>;
+  activityDigest?: ActivityDigest;
+  serviceHealth?: Record<string, ServiceHealthPublic>;
+  updateInfo?: UpdateInfoPublic;
 }
 
 export type ResourceKind = "artifact" | "chat" | "project" | "codeArtifact";
