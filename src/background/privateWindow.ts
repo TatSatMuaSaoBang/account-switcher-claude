@@ -31,7 +31,7 @@ const storeOf = async (tabIds: number[]) =>
 const privateClaudeTabIds = async () =>
   (await chrome.tabs.query({ url: CLAUDE_TAB_PATTERN })).filter((t) => t.incognito).flatMap((t) => (t.id === undefined ? [] : [t.id]));
 
-export const privateAccountId = async (): Promise<string | null> => (await read())?.holder ?? null;
+export const privateAccountId = (): Promise<string | null> => serial(async () => (await read())?.holder ?? null);
 
 /** Resolves once no private window is being opened or checked. */
 export const privateIdle = (): Promise<void> => serial(async () => undefined);
