@@ -300,6 +300,7 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
   const runtime = {
     id: "fakeextensionid",
     getURL: (p: string) => `chrome-extension://fakeextensionid/${p.replace(/^\//, "")}`,
+    getManifest: () => ({ version: "0.3.0" }),
     onMessage,
     onInstalled: new FakeEvent<() => void>(),
     onStartup: new FakeEvent<() => void>(),
