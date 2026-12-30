@@ -21,7 +21,7 @@ const clock = (ms: number | null): string => ms === null ? "—" : new Date(ms).
 
 function promptText(target: EventTarget | null): string {
   if (!(target instanceof HTMLElement)) return "";
-  if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) return target.value.trim();
+  if (target instanceof HTMLTextAreaElement && !target.closest(".cas-dock-window")) return target.value.trim();
   if (target.isContentEditable || target.closest('[contenteditable="true"]')) {
     const el = target.closest<HTMLElement>('[contenteditable="true"]');
     return (el?.innerText ?? "").trim();
@@ -136,6 +136,7 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
   </div>`;
 
   const render = () => {
+    host.toggleAttribute("data-privacy", Boolean(state?.prefs.privacyMode));
     host.innerHTML = `<button class="cas-dock-fab" data-dock-toggle aria-expanded="${opened}" title="Claude quick dock">${opened ? "×" : "✦"}</button>
       ${opened ? `<section class="cas-dock-window" aria-label="Claude quick dock">
         <header class="cas-dock-head"><strong>Quick dock</strong><button data-dock-close aria-label="Close">×</button></header>
@@ -192,7 +193,7 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
   });
 
   const capturePrompt = (event: KeyboardEvent) => {
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.composedPath().includes(host)) return;
     const text = promptText(event.target);
     if (!text) return;
     const value = { text: text.slice(0, 20_000), at: Date.now() };
@@ -205,10 +206,12 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
 
   const update = (next: UiState) => {
     const previousId = noteAccountId;
+    const previousLabel = activeAccount()?.label;
     state = next;
     noteAccountId = next.activeId;
-    if (opened) render();
-    if (opened && tab === "notes" && previousId !== noteAccountId) void loadLocal();
+    const activeLabelChanged = previousLabel !== activeAccount()?.label;
+    if (opened && (tab !== "notes" || previousId !== noteAccountId || activeLabelChanged)) render();
+    if (opened && tab === "notes" && (previousId !== noteAccountId || activeLabelChanged)) void loadLocal();
   };
   const destroy = () => {
     clearTimeout(noteTimer);
