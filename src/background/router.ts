@@ -235,8 +235,11 @@ export function createRouter(deps: RouterDeps) {
         return mutate(() => deps.tracker.resetWindow(req.accountId));
       case "usage:setMeta":
         return mutate(() => deps.tracker.setMeta(req.accountId, req.patch));
-      case "backup:exportFull":
-        return ok(await createFullBackup(deps.store, deps.area, deps.tracker, req.passphrase));
+      case "backup:exportFull": {
+        const data = await createFullBackup(deps.store, deps.area, deps.tracker, req.passphrase);
+        await deps.broadcast();
+        return ok(data);
+      }
       case "backup:importFull": {
         const result = await restoreFullBackup(deps.store, deps.area, deps.tracker, req.data, req.passphrase);
         await deps.broadcast();
@@ -244,10 +247,16 @@ export function createRouter(deps: RouterDeps) {
       }
       case "backup:exportCsv":
         return ok(await downloadTextFile(await buildUsageCsv(deps.tracker), "claude-usage.csv", "text/csv;charset=utf-8"));
-      case "update:check":
-        return ok(await checkLatestRelease(deps.area));
-      case "update:restorePreUpdate":
-        return ok(await restorePreUpdateBackup(deps.area));
+      case "update:check": {
+        const info = await checkLatestRelease(deps.area);
+        await deps.broadcast();
+        return ok(info);
+      }
+      case "update:restorePreUpdate": {
+        const restored = await restorePreUpdateBackup(deps.area);
+        await deps.broadcast();
+        return ok(restored);
+      }
       case "rescue:get": {
         const tabId = sender.tab?.id;
         return ok(tabId === undefined ? null : (await deps.rescue.info(tabId)) ?? (await deps.rescue.remembered(sender.url ?? "")));
