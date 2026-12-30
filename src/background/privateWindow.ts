@@ -424,16 +424,12 @@ class PrivateTabManager {
     }
 
     try {
-      if (changed) {
-        await chrome.debugger.sendCommand(target, "Fetch.continueResponse", {
-          requestId,
-          responseCode: paused.responseStatusCode,
-          ...(paused.responseStatusText ? { responsePhrase: paused.responseStatusText } : {}),
-          responseHeaders: kept,
-        });
-      } else {
-        await chrome.debugger.sendCommand(target, "Fetch.continueResponse", { requestId });
-      }
+      await chrome.debugger.sendCommand(target, "Fetch.continueResponse", {
+        requestId,
+        ...(paused.responseStatusCode !== undefined ? { responseCode: paused.responseStatusCode } : {}),
+        ...(paused.responseStatusText ? { responsePhrase: paused.responseStatusText } : {}),
+        ...(paused.responseHeaders ? { responseHeaders: kept } : {}),
+      });
     } catch {
       await chrome.debugger.sendCommand(target, "Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
       return;
