@@ -66,7 +66,7 @@ function sanitizePrefs(p: Prefs): Prefs {
     ...(p.privacyMode ? { privacyMode: true } : {}),
     ...(Number(p.blur) > 0 ? { blur: Math.min(20, Number(p.blur)) } : {}),
     ...(Number(p.dim) > 0 ? { dim: Math.min(80, Number(p.dim)) } : {}),
-    ...([0, 70, 90].includes(p.nudgeAt ?? -1) ? { nudgeAt: p.nudgeAt } : {}),
+    ...([0, 70, 80, 90].includes(p.nudgeAt ?? -1) ? { nudgeAt: p.nudgeAt } : {}),
     ...(["sunset", "ocean", "forest"].includes(p.scene ?? "") ? { scene: p.scene } : {}),
     ...(isImage(p.background, 1_000_000) ? { background: p.background } : {}),
     ...(typeof p.lastBackupAt === "number" && Number.isFinite(p.lastBackupAt) && p.lastBackupAt > 0 ? { lastBackupAt: p.lastBackupAt } : {}),
