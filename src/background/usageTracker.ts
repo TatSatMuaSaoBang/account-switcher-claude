@@ -207,6 +207,16 @@ export class UsageTracker {
     state.active = { ...active, startedAt: nowMs };
   }
 
+  clearActiveTab(tabId: number): Promise<void> {
+    return queue(async () => {
+      const state = await this.load();
+      if (state.active?.tabId !== tabId) return;
+      await this.flush(state, this.now());
+      state.active = null;
+      await this.save(state);
+    });
+  }
+
   flushActive(): Promise<void> {
     return queue(async () => {
       const state = await this.load();
@@ -364,7 +374,12 @@ export class UsageTracker {
   }
 
   exportState(): Promise<UsageTrackerState> {
-    return this.load();
+    return queue(async () => {
+      const state = await this.load();
+      await this.flush(state, this.now());
+      await this.save(state);
+      return structuredClone(state);
+    });
   }
 
   async importState(incoming: unknown): Promise<void> {
