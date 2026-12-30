@@ -215,7 +215,9 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
       return view(t);
     },
     async create(p: { url?: string; active?: boolean; windowId?: number }): Promise<TabView> {
-      return view(addTab(p.url ?? "about:blank", p.windowId ?? 1, p.active ?? true));
+      const windowId = p.windowId ?? 1;
+      const incognito = windowMap.get(windowId)?.incognito ?? false;
+      return view(addTab(p.url ?? "about:blank", windowId, p.active ?? true, incognito));
     },
     async update(tabId: number, p: { url?: string }): Promise<void> {
       if (p.url !== undefined) navigate(tabId, p.url);
