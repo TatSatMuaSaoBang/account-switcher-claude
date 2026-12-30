@@ -13,6 +13,7 @@ const extension = path.resolve(process.env.EXT ?? "dist-e2e");
 const revoked = new Set();
 let renewOnNextPage = false;
 const requests = [];
+const issuedTokens = new Set();
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, ORIGIN);
@@ -28,7 +29,13 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ account }));
   }
   const headers = { "content-type": "text/html" };
-  if (url.pathname === "/as") headers["set-cookie"] = `sessionKey=${url.searchParams.get("u")}; Path=/; HttpOnly; Max-Age=9999`;
+  if (url.pathname === "/as") {
+    const token = url.searchParams.get("token") ?? url.href;
+    if (!issuedTokens.has(token)) {
+      issuedTokens.add(token);
+      headers["set-cookie"] = `sessionKey=${url.searchParams.get("u")}; Path=/; HttpOnly; Max-Age=9999`;
+    }
+  }
   if (renewOnNextPage && who && url.pathname === "/new") {
     renewOnNextPage = false;
     revoked.add(key); // the old value stops working, as with a rotated session
@@ -42,6 +49,7 @@ const server = http.createServer((req, res) => {
 async function setup() {
   revoked.clear();
   renewOnNextPage = false;
+  issuedTokens.clear();
   const browser = await launch({ binary, extension });
   const popup = await browser.open(`chrome-extension://${browser.extensionId}/popup.html`);
   const send = (message) => popup.eval(`chrome.runtime.sendMessage(${JSON.stringify(message)})`);
@@ -103,7 +111,15 @@ const cases = {
   async "persists a rotated session without writing it to the shared Incognito cookie jar"(t) {
     renewOnNextPage = true;
     await t.openPrivate("alice");
-    await until(async () => requests.some((r) => r.pathname === "/new" && r.session === "alice~renewed"), "the rotated private request");
+    await until(async () => requests.some((r) => r.pathname === "/new" && r.session === "alice~renewed"), "the initial cookie rotation");
+    const [target] = await until(async () => {
+      const tabs = await t.privateTabs();
+      return tabs.length === 1 && tabs;
+    }, "Alice's isolated tab");
+    const privatePage = await t.browser.attach(target.targetId);
+    const beforeReload = requests.length;
+    await privatePage.eval("location.reload()");
+    await until(async () => requests.slice(beforeReload).some((r) => r.pathname === "/new" && r.session === "alice~renewed"), "the rotated cookie on the next navigation");
     await sleep(1000);
     await t.switchTo("bob");
     await t.switchTo("alice");
@@ -146,7 +162,7 @@ const cases = {
     const tab = await t.browser.attach(target.targetId);
     await sleep(800);
     const beforeMismatch = requests.length;
-    await tab.eval(`location.href = "/as?u=carol"`);
+    await tab.eval(`location.href = "/as?u=carol&token=mismatch-once"`);
     await until(async () => requests.slice(beforeMismatch).some((r) => r.pathname === "/api/bootstrap" && r.who === "bob"), "the assigned account to be restored");
     await until(async () => (await t.privateTabs()).length === 1, "the private tab to remain open");
     const current = await (await t.browser.attach((await t.privateTabs())[0].targetId)).eval("document.body.textContent");
