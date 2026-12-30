@@ -345,7 +345,7 @@ export class UsageTracker {
       usedAccounts: records.filter((r) => r.today.firstOpenedAt !== null).length,
       totalAccounts,
       activeMs: records.reduce((sum, r) => sum + r.activeMsToday, 0),
-      readyAccounts: records.filter((r) => r.cooldownUntil === null || r.cooldownUntil <= this.now()).length,
+      readyAccounts: Math.max(0, totalAccounts - records.filter((r) => r.cooldownUntil !== null && r.cooldownUntil > this.now()).length),
       opens: records.reduce((sum, r) => sum + r.today.opens, 0),
       switches: records.reduce((sum, r) => sum + r.today.switches, 0),
       requests: records.reduce((sum, r) => sum + r.today.requests, 0),
