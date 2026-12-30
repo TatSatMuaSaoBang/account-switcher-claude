@@ -244,15 +244,12 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
         fire({ type: "update:check" });
         break;
       case "rollback":
-        void run({ type: "update:restorePreUpdate" }).then(async (ok) => {
-          if (!ok) {
-            failure = "No pre-update snapshot was found.";
-            draw();
-          } else {
-            failure = "Pre-update data restored. Reopen the popup to refresh the restored state.";
-            draw();
-          }
-        });
+        void send({ type: "update:restorePreUpdate" }).then((restored) => {
+          failure = restored
+            ? "Pre-update data restored. Reopen the popup to refresh the restored state."
+            : "No pre-update snapshot was found.";
+          draw();
+        }, showError);
         break;
       case "pref": {
         const pref = el.dataset.pref as "theme" | "style" | "scene" | "nudgeAt";
