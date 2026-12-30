@@ -40,9 +40,13 @@ export function sortAccounts(
     const ua = usageById[a.id];
     const ub = usageById[b.id];
     switch (mode) {
-      case "freshFirst":
-        return Number(ua?.today.firstOpenedAt !== null && ua !== undefined) -
+      case "freshFirst": {
+        const coolingA = Boolean(ua?.cooldownUntil && ua.cooldownUntil > nowMs);
+        const coolingB = Boolean(ub?.cooldownUntil && ub.cooldownUntil > nowMs);
+        return Number(coolingA) - Number(coolingB) ||
+          Number(ua?.today.firstOpenedAt !== null && ua !== undefined) -
           Number(ub?.today.firstOpenedAt !== null && ub !== undefined) || tie(a, b);
+      }
       case "leastUsed":
         return (ua?.activeMsToday ?? 0) - (ub?.activeMsToday ?? 0) || tie(a, b);
       case "mostUsed":
