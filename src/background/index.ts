@@ -70,7 +70,6 @@ const switcher = new Switcher(switchDeps, (switchingTo, result) => {
     lastSwitch = { accountId: result.accountId, reloadedTabs: result.reloadedTabs, at: now() };
     void tracker.recordSwitch(result.accountId).catch(() => console.warn("Could not record account switch"));
     void refreshForegroundActivity().catch(() => undefined);
-    void refreshForegroundActivity().catch(() => undefined);
     refreshUsageAndBroadcast();
     return;
   }
@@ -155,6 +154,10 @@ async function setFocusedTab(tabId: number | undefined): Promise<void> {
   }
   const tab = await chrome.tabs.get(tabId).catch(() => undefined);
   if (!tab || tab.incognito || !isClaudeUrl(tab.url)) {
+    await tracker.setActive(null, null);
+    return;
+  }
+  if (switcher.switchingTo !== null || await addFlow.isWaiting()) {
     await tracker.setActive(null, null);
     return;
   }
@@ -291,5 +294,5 @@ chrome.runtime.onStartup.addListener(() => {
 chrome.runtime.onInstalled.addListener((details = { reason: "install" } as chrome.runtime.InstalledDetails) => {
   void restoreBadge().catch(() => console.warn("Could not restore the badge after install"));
   void handleInstalled(details).then(broadcast).catch(() => console.warn("Could not finish extension migrations"));
-  void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => undefined);
+  void refreshForegroundActivity().catch(() => undefined);
 });
