@@ -1,5 +1,6 @@
 {
   "manifest_version": 3,
+  "incognito": "spanning",
   "name": "Account Switcher for Claude",
   "short_name": "Account Switcher",
   "version": "0.3.0",
