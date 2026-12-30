@@ -2,7 +2,6 @@ import type { SwitchDeps } from "./switcher";
 import type { StoredCookie } from "../shared/types";
 import { createSerialQueue } from "./serial";
 import { hasLiveSession } from "./cookieJar";
-import { hostMatchesClaude } from "./claudeApi";
 import { loginUrl, PRESERVED_COOKIES, SESSION_COOKIE } from "./claudeApi";
 
 const KEY = "cas:private-tabs";
@@ -46,6 +45,11 @@ const cloneCookies = (cookies: StoredCookie[]): StoredCookie[] => cookies.map((c
 const sessionValue = (cookies: StoredCookie[]): string | undefined =>
   cookies.find((c) => c.name === SESSION_COOKIE)?.value;
 
+function isClaudeHost(host: string): boolean {
+  const normalized = host.replace(/^\./, "").toLowerCase();
+  return normalized === CLAUDE_HOST || normalized.endsWith("." + CLAUDE_HOST);
+}
+
 function cookieKey(c: Pick<StoredCookie, "name" | "domain" | "path">): string {
   return [c.name, c.domain.replace(/^\./, "").toLowerCase(), c.path || "/"].join("|");
 }
@@ -64,7 +68,7 @@ function parseSetCookie(raw: string, responseUrl: string, nowMs: number): Parsed
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || !hostMatchesClaude(url.hostname)) return null;
+  if (url.protocol !== "https:" || !isClaudeHost(url.hostname)) return null;
 
   const parts = raw.split(";");
   const first = (parts.shift() ?? "").trim();
@@ -92,7 +96,7 @@ function parseSetCookie(raw: string, responseUrl: string, nowMs: number): Parsed
     const val = index < 0 ? "" : attr.slice(index + 1).trim();
     if (key === "domain" && val) {
       const candidate = val.replace(/^\./, "").toLowerCase();
-      if (!hostMatchesClaude(candidate) || !(url.hostname === candidate || url.hostname.endsWith("." + candidate))) return null;
+      if (!isClaudeHost(candidate) || !(url.hostname === candidate || url.hostname.endsWith("." + candidate))) return null;
       domain = "." + candidate;
       hostOnly = false;
     } else if (key === "path" && val.startsWith("/")) {
@@ -410,7 +414,7 @@ class PrivateTabManager {
       }
       container.cookies = applyCookie(container.cookies, parsed);
       changed = true;
-      if (parsed.cookie.name === SESSION_COOKIE) shouldVerify = true;
+      shouldVerify = true;
       // Do not let account cookies enter Chrome's shared Incognito jar.
     }
 
@@ -452,7 +456,7 @@ class PrivateTabManager {
       container.cookies = applyCookie(container.cookies, parsed);
       await this.persist();
       await this.syncPageCookies({ tabId }, container);
-      if (parsed.cookie.name === SESSION_COOKIE) void chrome.tabs.sendMessage(tabId, { type: "private:check" }).catch(() => undefined);
+      void chrome.tabs.sendMessage(tabId, { type: "private:check" }).catch(() => undefined);
     });
   }
 
@@ -621,21 +625,27 @@ class PrivateTabManager {
   }
 }
 
-let manager: PrivateTabManager | null = null;
+const managers = new WeakMap<SwitchDeps, PrivateTabManager>();
+let activeManager: PrivateTabManager | null = null;
 const getManager = (deps: SwitchDeps): PrivateTabManager => {
-  manager ??= new PrivateTabManager(deps);
+  let manager = managers.get(deps);
+  if (!manager) {
+    manager = new PrivateTabManager(deps);
+    managers.set(deps, manager);
+  }
+  activeManager = manager;
   return manager;
 };
 
 export const openPrivate = (deps: SwitchDeps, accountId: string): Promise<void> =>
   getManager(deps).open(accountId);
-export const privateIdle = (): Promise<void> => manager?.idle() ?? Promise.resolve();
-export const privateTracked = (tabId: number): Promise<boolean> => manager?.tracked(tabId) ?? Promise.resolve(false);
-export const privateAccountIds = (): Promise<string[]> => manager?.accountIds() ?? Promise.resolve([]);
+export const privateIdle = (): Promise<void> => activeManager?.idle() ?? Promise.resolve();
+export const privateTracked = (tabId: number): Promise<boolean> => activeManager?.tracked(tabId) ?? Promise.resolve(false);
+export const privateAccountIds = (): Promise<string[]> => activeManager?.accountIds() ?? Promise.resolve([]);
 export const privateAccountForTab = (tabId: number): Promise<string | null> =>
-  manager?.accountForTab(tabId) ?? Promise.resolve(null);
-export const privateReport = (_deps: SwitchDeps, tabId: number, holder: string | null): Promise<"signedOut" | "mismatch" | null> =>
-  manager?.reportLogin(tabId, holder) ?? Promise.resolve(null);
+  activeManager?.accountForTab(tabId) ?? Promise.resolve(null);
+export const privateReport = (deps: SwitchDeps, tabId: number, holder: string | null): Promise<"signedOut" | "mismatch" | null> =>
+  getManager(deps).reportLogin(tabId, holder);
 export const privatePageCookie = (tabId: number, raw: string): Promise<void> =>
-  manager?.pageCookie(tabId, raw) ?? Promise.resolve();
+  activeManager?.pageCookie(tabId, raw) ?? Promise.resolve();
 export const rehydratePrivateTabs = (deps: SwitchDeps): Promise<void> => getManager(deps).rehydrate();
