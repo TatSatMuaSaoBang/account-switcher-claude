@@ -63,6 +63,7 @@ async function setup() {
   }
   await send({ type: "switch", accountId: "u-alice" });
   await until(async () => (await state()).activeId === "u-alice" && (await session("normal")) === "alice", "alice to be active");
+  requests.length = 0; // Ignore the normal-window identity checks performed while adding accounts.
   const privateTabs = async () =>
     (await browser.targets()).filter((t) => t.type === "page" && t.url.startsWith(ORIGIN));
   const openWindow = (url) => popup.eval(`chrome.windows.create({ incognito: true, url: "${url}" }).then((w) => w.id)`);
@@ -169,7 +170,7 @@ const cases = {
     requests.length = 0;
     await t.openWindow(`${ORIGIN}/login`);
     await sleep(2000);
-    assert.equal(requests.filter((r) => r === "/api/bootstrap").length, 0);
+    assert.equal(requests.filter((r) => r.pathname === "/api/bootstrap").length, 0);
   },
 };
 
