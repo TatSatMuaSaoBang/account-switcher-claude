@@ -1,4 +1,4 @@
-import { CLAUDE_API_PATTERN } from "../shared/env";
+import { CLAUDE_API_PATTERN, CLAUDE_TAB_PATTERN } from "../shared/env";
 import type { Push, Reply } from "../shared/messages";
 import type { UiState } from "../shared/types";
 import { AccountStore } from "./accounts";
@@ -10,9 +10,14 @@ import { RescueTracker } from "./rescue";
 import { broadcastPush, buildUiState, createRouter, isRequest, refreshUsage, type RouterDeps } from "./router";
 import { Switcher, reloadClaudeTabs, type SwitchDeps } from "./switcher";
 import { USAGE_ALARM, USAGE_PERIOD_MIN, UsageService } from "./usage";
+import { UsageTracker, USAGE_TICK_ALARM, USAGE_TICK_PERIOD_MIN } from "./usageTracker";
+import { ServiceHealthTracker } from "./serviceHealth";
+import { handleInstalled, scheduleUpdateCheck, UPDATE_CHECK_ALARM, checkLatestRelease } from "./updater";
 
 const store = new AccountStore(chrome.storage.local);
 const now = () => Date.now();
+const tracker = new UsageTracker(chrome.storage.local, now);
+const serviceHealth = new ServiceHealthTracker(chrome.storage.local, now);
 let lastSwitch: UiState["lastSwitch"] = null;
 let lastError: string | null = null;
 
@@ -37,7 +42,6 @@ const usage = new UsageService({
 
 const pushState = () => void broadcast().catch(() => console.warn("Could not send the latest state"));
 
-/** The active account changed: fetch its usage. The badge follows the new account even when that fetch fails. */
 const refreshUsageAndBroadcast = () =>
   void refreshUsage(routerDeps, 0)
     .then((fetched) => (fetched ? undefined : usage.updateBadge()))
@@ -46,9 +50,10 @@ const refreshUsageAndBroadcast = () =>
     .catch(() => console.warn("Could not send the latest state"));
 
 const switcher = new Switcher(switchDeps, (switchingTo, result) => {
-  if (switchingTo !== null) lastError = null; // a new attempt replaces the last error
+  if (switchingTo !== null) lastError = null;
   if (result?.status === "switched") {
     lastSwitch = { accountId: result.accountId, reloadedTabs: result.reloadedTabs, at: now() };
+    void tracker.recordSwitch(result.accountId).catch(() => console.warn("Could not record account switch"));
     refreshUsageAndBroadcast();
     return;
   }
@@ -66,20 +71,22 @@ const addFlow = new AddAccountFlow(
   },
   (s) => {
     if (s.phase === "saved") {
-      lastError = null; // e.g. a signed-out account has just been signed in again
+      lastError = null;
       refreshUsageAndBroadcast();
     } else pushState();
   },
 );
 
 const rescue = new RescueTracker(store);
-
 const routerDeps: RouterDeps = {
   store,
   switcher,
   addFlow,
   rescue,
   usage,
+  tracker,
+  serviceHealth,
+  area: chrome.storage.local,
   broadcast,
   openPrivate: (id) => openPrivate(switchDeps, id),
   privateIdle,
@@ -96,7 +103,6 @@ async function broadcast(): Promise<void> {
   await broadcastPush({ type: "state", state: await buildUiState(routerDeps) });
 }
 
-// Listeners are registered synchronously at top level so Chrome can wake the worker for them.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!isRequest(msg)) return false;
   void handle(msg, sender)
@@ -113,37 +119,135 @@ chrome.windows.onRemoved.addListener(() => {
   void onWindowRemoved().catch(() => console.warn("Could not check the private windows"));
 });
 
+const isClaudeUrl = (value: string | undefined): boolean => {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && (url.hostname === "claude.ai" || url.hostname.endsWith(".claude.ai"));
+  } catch { return false; }
+};
+
+const SEEN_TABS_KEY = "cas:usage:seenTabs";
+async function setFocusedTab(tabId: number | undefined): Promise<void> {
+  if (tabId === undefined) {
+    await tracker.setActive(null, null);
+    return;
+  }
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  if (!tab || tab.incognito || !isClaudeUrl(tab.url)) {
+    await tracker.setActive(null, null);
+    return;
+  }
+  const state = await store.load();
+  if (!state.activeId) {
+    await tracker.setActive(null, null);
+    return;
+  }
+  const seen = (await chrome.storage.session.get(SEEN_TABS_KEY))[SEEN_TABS_KEY];
+  const ids = Array.isArray(seen) ? seen.filter((x): x is number => typeof x === "number") : [];
+  if (!ids.includes(tabId)) {
+    ids.push(tabId);
+    await chrome.storage.session.set({ [SEEN_TABS_KEY]: ids.slice(-500) });
+    await tracker.recordOpen(state.activeId);
+  }
+  await tracker.setActive(state.activeId, tabId);
+}
+
+chrome.tabs.onActivated.addListener((info) => {
+  void setFocusedTab(info.tabId).catch(() => console.warn("Could not update active Claude dwell timer"));
+});
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) {
+    void tracker.setActive(null, null).catch(() => undefined);
+    return;
+  }
+  void chrome.tabs.query({ active: true, windowId })
+    .then((tabs) => setFocusedTab(tabs[0]?.id))
+    .catch(() => console.warn("Could not inspect the focused browser window"));
+});
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  rescue.onTabUpdated(tabId, change);
+  if (change.status === "complete" && tab.active) {
+    void setFocusedTab(tabId).catch(() => console.warn("Could not resume Claude dwell timer"));
+  }
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  rescue.onTabRemoved(tabId);
+  void chrome.storage.session.get(SEEN_TABS_KEY).then(async (got) => {
+    const ids = Array.isArray(got[SEEN_TABS_KEY]) ? (got[SEEN_TABS_KEY] as number[]).filter((id) => id !== tabId) : [];
+    await chrome.storage.session.set({ [SEEN_TABS_KEY]: ids });
+  }).catch(() => undefined);
+});
+
+chrome.webRequest.onBeforeRequest.addListener(
+  (details) => {
+    if (details.method !== "POST" || !details.url.includes("/completion") || details.tabId < 0) return;
+    void chrome.tabs.get(details.tabId).then(async (tab) => {
+      if (tab.incognito || !isClaudeUrl(tab.url)) return;
+      const activeId = (await store.load()).activeId;
+      if (activeId) await tracker.recordRequest(activeId);
+    }).catch(() => undefined);
+  },
+  { urls: [CLAUDE_API_PATTERN], types: ["xmlhttprequest"] },
+);
+
 chrome.webRequest.onCompleted.addListener(
-  (d) => {
+  (details) => {
+    void (async () => {
+      if ((details.statusCode === 429 || details.statusCode === 403) && details.tabId >= 0) {
+        const tab = await chrome.tabs.get(details.tabId).catch(() => undefined);
+        if (tab && !tab.incognito && isClaudeUrl(tab.url)) {
+          const accountId = (await store.load()).activeId;
+          if (accountId) {
+            await serviceHealth.record(accountId, details.statusCode, details.responseHeaders);
+            await broadcast();
+          }
+        }
+      }
+    })().catch(() => console.warn("Could not record server health response"));
+
     void rescue
-      .onApiCompleted(d, async (tabId) => (await chrome.tabs.get(tabId).catch(() => undefined))?.url)
+      .onApiCompleted(details, async (tabId) => (await chrome.tabs.get(tabId).catch(() => undefined))?.url)
       .then(async (tabId) => {
         if (tabId === null) return;
         const info = await rescue.info(tabId);
         if (!info) return;
         const push: Push = { type: "rescue:show", rescue: info };
-        await chrome.tabs.sendMessage(tabId, push).catch(() => undefined); // content script may not be ready yet; it asks on load
+        await chrome.tabs.sendMessage(tabId, push).catch(() => undefined);
       })
       .catch(() => console.warn("Could not check a claude.ai link"));
   },
   { urls: [CLAUDE_API_PATTERN], types: ["xmlhttprequest"] },
+  ["responseHeaders"],
 );
 
-chrome.tabs.onUpdated.addListener((tabId, change) => rescue.onTabUpdated(tabId, change));
-chrome.tabs.onRemoved.addListener((tabId) => rescue.onTabRemoved(tabId));
-
-void chrome.alarms
-  .get(USAGE_ALARM)
+void chrome.alarms.get(USAGE_ALARM)
   .then((alarm) => (alarm ? undefined : chrome.alarms.create(USAGE_ALARM, { periodInMinutes: USAGE_PERIOD_MIN })))
   .catch(() => console.warn("Could not schedule the usage refresh"));
+void chrome.alarms.get(USAGE_TICK_ALARM)
+  .then((alarm) => (alarm ? undefined : chrome.alarms.create(USAGE_TICK_ALARM, { periodInMinutes: USAGE_TICK_PERIOD_MIN })))
+  .catch(() => console.warn("Could not schedule the activity heartbeat"));
+void scheduleUpdateCheck().catch(() => console.warn("Could not schedule release checks"));
+
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name !== USAGE_ALARM) return;
-  void refreshUsage(routerDeps, 0)
-    .then((fetched) => (fetched ? broadcast() : undefined))
-    .catch(() => console.warn("Could not refresh usage"));
+  if (alarm.name === USAGE_ALARM) {
+    void refreshUsage(routerDeps, 0)
+      .then((fetched) => (fetched ? broadcast() : undefined))
+      .catch(() => console.warn("Could not refresh usage"));
+  } else if (alarm.name === USAGE_TICK_ALARM) {
+    void tracker.reconcileAll().then(broadcast).catch(() => console.warn("Could not update daily activity"));
+  } else if (alarm.name === UPDATE_CHECK_ALARM) {
+    void checkLatestRelease(chrome.storage.local).then(broadcast).catch(() => console.warn("Could not check release"));
+  }
 });
 
-// Chrome clears the badge when the browser restarts or the extension is updated: show the stored numbers again.
 const restoreBadge = () => void usage.updateBadge().catch(() => console.warn("Could not update the badge"));
-chrome.runtime.onStartup.addListener(restoreBadge);
-chrome.runtime.onInstalled.addListener(restoreBadge);
+chrome.runtime.onStartup.addListener(() => {
+  restoreBadge();
+  void tracker.reconcileAll().catch(() => undefined);
+});
+chrome.runtime.onInstalled.addListener((details) => {
+  restoreBadge();
+  void handleInstalled(details).then(broadcast).catch(() => console.warn("Could not finish extension migrations"));
+});
+void handleInstalled({ reason: "install" }).catch(() => undefined);
