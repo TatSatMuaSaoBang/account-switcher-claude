@@ -231,6 +231,7 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
         tabMap.delete(id);
         removedTabs.push(id);
         onRemoved.emit(id, { windowId: t.windowId, isWindowClosing: false });
+        if (debuggerAttached.delete(id)) debuggerOnDetach.emit({ tabId: id }, "target_closed");
       }
     },
     async sendMessage(tabId: number, message: unknown): Promise<unknown> {
@@ -266,7 +267,11 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
       const w = windowMap.get(id);
       if (!w) throw new Error(`No window with id: ${id}.`);
       windowMap.delete(id);
-      for (const t of [...tabMap.values()]) if (t.windowId === id) tabMap.delete(t.id);
+      for (const t of [...tabMap.values()]) if (t.windowId === id) {
+        tabMap.delete(t.id);
+        onRemoved.emit(t.id, { windowId: id, isWindowClosing: true });
+        if (debuggerAttached.delete(t.id)) debuggerOnDetach.emit({ tabId: t.id }, "target_closed");
+      }
       if (w.incognito && ![...windowMap.values()].some((x) => x.incognito)) {
         for (const [key, c] of cookieStore) if (c.storeId === PRIVATE_STORE) cookieStore.delete(key);
       }
