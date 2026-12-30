@@ -56,7 +56,7 @@ export async function createFullBackup(
   extensionVersion = chrome.runtime.getManifest().version,
   now = Date.now(),
 ): Promise<string> {
-  const [stored, usage, all] = await Promise.all([store.load(), tracker.exportState(), area.get(null)]);
+  const [stored, usage, all] = await Promise.all([store.load(), tracker.exportState(), area.get()]);
   const payload: FullBackupPayload = {
     app: "account-switcher-claude",
     schemaVersion: FULL_BACKUP_SCHEMA,
@@ -102,7 +102,7 @@ export async function restoreFullBackup(
   const accountsMerged = await store.mergeSnapshot(payload.store);
   await tracker.importState(payload.usage);
 
-  const current = await area.get(null);
+  const current = await area.get();
   const set: Record<string, unknown> = {};
   let notesRestored = 0;
   for (const [key, value] of Object.entries(payload.notes)) {
