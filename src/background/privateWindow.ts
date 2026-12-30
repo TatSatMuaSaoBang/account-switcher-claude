@@ -390,34 +390,26 @@ class PrivateTabManager {
 
   private async handlePaused(target: DebugTarget, paused: FetchPaused): Promise<void> {
     const requestId = paused.requestId;
-    const map = await this.load();
-    const container = map[String(target.tabId)];
-    if (!container) {
-      await chrome.debugger.sendCommand(target, "Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
-      return;
-    }
-
-    const isResponse = paused.responseStatusCode !== undefined || paused.responseErrorReason !== undefined;
-    if (!isResponse) {
-      const cookieSnapshot = cloneCookies(container.cookies);
-      const cookieHeader = await this.cookiesForRequest(container, paused.request.url, cookieSnapshot);
-      const headers = Object.entries(paused.request.headers ?? {})
-        .filter(([name]) => name.toLowerCase() !== "cookie")
-        .map(([name, value]) => ({ name, value }));
-      if (cookieHeader) headers.push({ name: "Cookie", value: cookieHeader });
-      try {
-        await chrome.debugger.sendCommand(target, "Fetch.continueRequest", { requestId, headers });
-      } catch {
-        await chrome.debugger.sendCommand(target, "Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
-      }
-      return;
-    }
-
     await this.queue(async () => {
-      const currentMap = await this.load();
-      const current = currentMap[String(target.tabId)];
-      if (!current) {
+      const map = await this.load();
+      const container = map[String(target.tabId)];
+      if (!container) {
         await chrome.debugger.sendCommand(target, "Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
+        return;
+      }
+
+      const isResponse = paused.responseStatusCode !== undefined || paused.responseErrorReason !== undefined;
+      if (!isResponse) {
+        const cookieHeader = await this.cookiesForRequest(container, paused.request.url, cloneCookies(container.cookies));
+        const headers = Object.entries(paused.request.headers ?? {})
+          .filter(([name]) => name.toLowerCase() !== "cookie")
+          .map(([name, value]) => ({ name, value }));
+        if (cookieHeader) headers.push({ name: "Cookie", value: cookieHeader });
+        try {
+          await chrome.debugger.sendCommand(target, "Fetch.continueRequest", { requestId, headers });
+        } catch {
+          await chrome.debugger.sendCommand(target, "Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
+        }
         return;
       }
 
@@ -438,14 +430,14 @@ class PrivateTabManager {
         }
         const parsed = parseSetCookie(header.value, paused.request.url, this.deps.now());
         if (!parsed) continue; // Never let an unclassified Claude cookie enter the shared Incognito jar.
-        current.cookies = applyCookie(current.cookies, parsed);
+        container.cookies = applyCookie(container.cookies, parsed);
         changed = true;
         shouldVerify = true;
       }
 
       if (changed) {
         await this.persist();
-        await this.syncPageCookies(target, current);
+        await this.syncPageCookies(target, container);
       }
 
       try {
@@ -460,9 +452,7 @@ class PrivateTabManager {
         return;
       }
 
-      if (shouldVerify) {
-        void chrome.tabs.sendMessage(target.tabId, { type: "private:check" }).catch(() => undefined);
-      }
+      if (shouldVerify) void chrome.tabs.sendMessage(target.tabId, { type: "private:check" }).catch(() => undefined);
     });
   }
 
