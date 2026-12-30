@@ -255,4 +255,3 @@ chrome.runtime.onInstalled.addListener((details) => {
   void handleInstalled(details).then(broadcast).catch(() => console.warn("Could not finish extension migrations"));
   void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => undefined);
 });
-void handleInstalled({ reason: "install" }).catch(() => undefined);
