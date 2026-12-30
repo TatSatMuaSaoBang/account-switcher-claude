@@ -18,6 +18,18 @@ import { handleInstalled, scheduleUpdateCheck, UPDATE_CHECK_ALARM, checkLatestRe
 const store = new AccountStore(chrome.storage.local);
 const now = () => Date.now();
 const tracker = new UsageTracker(chrome.storage.local, now);
+const reloadWithDefaultUrl = async (): Promise<number> => {
+  const reloaded = await reloadClaudeTabs();
+  const activeId = (await store.load()).activeId;
+  const defaultUrl = activeId ? (await tracker.getSummary(activeId))?.defaultUrl : undefined;
+  if (defaultUrl) {
+    const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (activeTab?.id !== undefined && activeTab.url?.startsWith("https://claude.ai/")) {
+      await chrome.tabs.update(activeTab.id, { url: defaultUrl });
+    }
+  }
+  return reloaded;
+};
 const serviceHealth = new ServiceHealthTracker(chrome.storage.local, now);
 let lastSwitch: UiState["lastSwitch"] = null;
 let lastError: string | null = null;
@@ -26,7 +38,7 @@ const switchDeps: SwitchDeps = {
   jar,
   store,
   api: { whoAmI: (org) => whoAmI({ preferredOrgUuid: org ?? null }) },
-  tabs: { reloadClaudeTabs },
+  tabs: { reloadClaudeTabs: reloadWithDefaultUrl },
   now,
 };
 
