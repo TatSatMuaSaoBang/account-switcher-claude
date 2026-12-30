@@ -11,7 +11,7 @@ import { USAGE_MAX_AGE_MS, type UsageService } from "./usage";
 import { buildUsageCsv, createFullBackup, downloadTextFile, restoreFullBackup } from "./fileBackup";
 import { UsageTracker } from "./usageTracker";
 import { ServiceHealthTracker } from "./serviceHealth";
-import { checkLatestRelease, restorePreUpdateBackup, UPDATE_INFO_KEY } from "./updater";
+import { checkLatestRelease, restorePreUpdateBackup, PRE_UPDATE_BACKUP_KEY, UPDATE_INFO_KEY } from "./updater";
 
 export interface RouterDeps {
   store: AccountStore;
@@ -107,12 +107,14 @@ export async function buildUiState(deps: RouterDeps): Promise<UiState> {
     deps.serviceHealth.all(),
   ]);
   const updateInfo = (await deps.area.get(UPDATE_INFO_KEY))[UPDATE_INFO_KEY] as UiState["updateInfo"];
+  const preUpdateBackupAvailable = Boolean((await deps.area.get(PRE_UPDATE_BACKUP_KEY))[PRE_UPDATE_BACKUP_KEY]);
   return {
     ...(privateId ? { privateId } : {}),
     activity,
     activityDigest,
     serviceHealth,
     ...(updateInfo ? { updateInfo } : {}),
+    preUpdateBackupAvailable,
     accounts,
     activeId: s.activeId,
     prefs: s.prefs,
