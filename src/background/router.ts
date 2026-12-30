@@ -159,6 +159,16 @@ export function createRouter(deps: RouterDeps) {
   const cancelPendingAdd = async (): Promise<void> => {
     if (await deps.addFlow.isWaiting()) await afterSwitch(() => deps.addFlow.cancel());
   };
+  const updateToolbarBadge = async (): Promise<void> => {
+    const accountId = (await deps.store.load()).activeId;
+    const summary = accountId ? await deps.tracker.getSummary(accountId) : null;
+    if (summary?.overSoftLimit) {
+      await chrome.action.setBadgeText({ text: "!" });
+      await chrome.action.setBadgeBackgroundColor({ color: "#e5484d" });
+    } else {
+      await deps.usage.updateBadge();
+    }
+  };
 
   async function route(req: Request, sender: Sender): Promise<Reply> {
     switch (req.type) {
@@ -203,7 +213,7 @@ export function createRouter(deps: RouterDeps) {
       case "prefs:update":
         return mutate(async () => {
           await deps.store.updatePrefs(req.patch);
-          await deps.usage.updateBadge();
+          await updateToolbarBadge();
         });
       case "private:open":
         await deps.switcher.idle();
@@ -234,7 +244,10 @@ export function createRouter(deps: RouterDeps) {
       case "usage:resetWindow":
         return mutate(() => deps.tracker.resetWindow(req.accountId));
       case "usage:setMeta":
-        return mutate(() => deps.tracker.setMeta(req.accountId, req.patch));
+        return mutate(async () => {
+          await deps.tracker.setMeta(req.accountId, req.patch);
+          await updateToolbarBadge();
+        });
       case "backup:exportFull": {
         const data = await createFullBackup(deps.store, deps.area, deps.tracker, req.passphrase);
         await deps.broadcast();
