@@ -121,8 +121,15 @@ function cleanRecord(value: unknown, today: string): AccountUsageRecord {
   const defaultUrl = typeof raw.defaultUrl === "string" && /^https:\/\/claude\.ai\//.test(raw.defaultUrl)
     ? raw.defaultUrl.slice(0, 2048)
     : undefined;
+  const rawToday = raw.today && typeof raw.today === "object" ? raw.today as Partial<DailyBucket> : null;
+  const todayBucket = rawToday?.day === today
+    ? cleanBucket(rawToday, today)
+    : emptyBucket(today);
+  if (rawToday && typeof rawToday.day === "string" && rawToday.day < today && /^\\d{4}-\\d{2}-\\d{2}$/.test(rawToday.day)) {
+    history[rawToday.day] = cleanBucket(rawToday, rawToday.day);
+  }
   return {
-    today: cleanBucket(raw.today, today),
+    today: todayBucket,
     history,
     window,
     cooldownUntil: finite(raw.cooldownUntil) ? raw.cooldownUntil : null,
@@ -309,7 +316,7 @@ export class UsageTracker {
       for (const [accountId, record] of Object.entries(state.accounts)) {
         const activeMsToday = record.today.activeMs;
         const cooldown = record.cooldownUntil !== null && record.cooldownUntil > now;
-        const status: UsageSummary["status"] = cooldown ? "cooldown"
+        const status: UsageSummary["status"] = state.active?.accountId === accountId ? "active" : cooldown ? "cooldown"
           : record.today.firstOpenedAt === null ? "unused"
           : activeMsToday < 30 * 60_000 ? "light"
           : activeMsToday < 2 * 60 * 60_000 ? "moderate" : "heavy";
