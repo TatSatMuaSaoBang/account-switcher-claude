@@ -5,7 +5,7 @@ import { AccountStore } from "./accounts";
 import { AddAccountFlow } from "./addAccount";
 import { fetchUsageJson, whoAmI } from "./claudeApi";
 import * as jar from "./cookieJar";
-import { privateAccountForTab, privateAccountIds, privatePageCookie, privateReport, privateTracked, openPrivate, privateIdle, rehydratePrivateTabs } from "./privateWindow";
+import { privateAccountForTab, privateAccountIds, privatePageCookie, privateReport, privateTracked, privateCloseAccount, openPrivate, privateIdle, rehydratePrivateTabs } from "./privateWindow";
 import { RescueTracker } from "./rescue";
 import { broadcastPush, buildUiState, createRouter, isRequest, refreshUsage, type RouterDeps } from "./router";
 import { Switcher, reloadClaudeTabs, type SwitchDeps } from "./switcher";
@@ -83,6 +83,7 @@ const routerDeps: RouterDeps = {
   privateAccountIds,
   privateAccountForTab,
   privateTracked,
+  privateCloseAccount: (id) => privateCloseAccount(switchDeps, id),
   privateReport: (tabId, accountId) => privateReport(switchDeps, tabId, accountId),
   privatePageCookie,
   setError: (message) => (lastError = message),
@@ -138,14 +139,8 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 const restoreBadge = () => void usage.updateBadge().catch(() => console.warn("Could not update the badge"));
-chrome.runtime.onStartup.addListener(() => {
-  restoreBadge();
-  void rehydratePrivateTabs(switchDeps).catch(() => console.warn("Could not restore private Claude tabs"));
-});
-chrome.runtime.onInstalled.addListener(() => {
-  restoreBadge();
-  void rehydratePrivateTabs(switchDeps).catch(() => console.warn("Could not restore private Claude tabs"));
-});
+chrome.runtime.onStartup.addListener(restoreBadge);
+chrome.runtime.onInstalled.addListener(restoreBadge);
 
 // The account profiles remain in chrome.storage.local across extension updates. The ephemeral
 // per-tab bindings are also stored there so CDP interception can be reattached after an update.
