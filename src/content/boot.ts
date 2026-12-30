@@ -6,6 +6,7 @@ import { installKeys } from "./keys";
 import { paintAccent } from "./accent";
 import { createNudge } from "./nudge";
 import { createSwitcher } from "./switcherUi";
+import { createQuickDock } from "./quickDock";
 
 export interface BootDeps {
   doc: Document;
@@ -49,11 +50,13 @@ export async function boot(deps: BootDeps): Promise<{ destroy(): void }> {
   doc.getElementById(HOST_ID)?.remove(); // left behind by an earlier injection (extension reload)
   const root = ensureHost(doc);
   const switcher = createSwitcher(root, doc, send);
+  const dock = createQuickDock(root, doc, send);
   const banner = createBanner(root, doc, send);
   const nudge = createNudge(root, doc, send);
   const apply = (next: UiState) => {
     state = next;
     switcher.update(next);
+    dock.update(next);
     banner.setState(next);
     nudge(next);
     paintAccent(root, doc, next.accounts.find((a) => a.id === next.activeId)?.color);
@@ -84,6 +87,7 @@ export async function boot(deps: BootDeps): Promise<{ destroy(): void }> {
     destroy() {
       observer.disconnect();
       clearTimeout(timer);
+      dock.destroy();
     },
   };
 }
