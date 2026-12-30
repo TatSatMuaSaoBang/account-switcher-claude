@@ -27,8 +27,9 @@ then pin it. Or by hand:
   virtual Claude cookie jar and namespaced page storage, so multiple accounts can stay signed in side by side.
   Turn on “Allow in Incognito” first. Chrome shows its “being debugged” indicator while an isolated tab is open;
   dismissing that indicator closes the isolated tab. This requires Chrome 159 or newer and remains experimental:
-  browser features outside the shimmed storage/network surfaces may still be shared. The extension reattaches
-  private tab sessions after an extension update and keeps saved account profiles in `chrome.storage.local`.
+  browser features outside the shimmed storage/network surfaces may still be shared. Saved account profiles
+  persist in `chrome.storage.local` across extension updates. The extension attempts to reattach private tabs;
+  if Chrome detaches the debugger, the affected tab is closed rather than allowed to fall back to shared cookies.
   Opened from an untracked private tab, the popup still only explains itself.
 - **Link from another account**: a banner offers `Open as …`. The choice is remembered.
 - **Manage**: rename, reorder, colour, remove (only forgets it here — never signs it out).
