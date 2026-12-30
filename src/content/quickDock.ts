@@ -146,7 +146,6 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
         </nav>
         ${tab === "status" ? statusPanel() : tab === "notes" ? notesPanel() : promptsPanel()}
       </section>` : ""}`;
-    if (tab === "notes" && opened) void loadLocal();
   };
 
   host.addEventListener("click", (event) => {
@@ -158,9 +157,11 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
     } else if (target.dataset.tab) {
       tab = target.dataset.tab as DockTab;
       render();
+      if (tab === "notes") void loadLocal();
     } else if (target.dataset.noteMode) {
       noteMode = target.dataset.noteMode as NoteMode;
       render();
+      void loadLocal();
     } else if (target.dataset.cool && state?.activeId) {
       const durationMs = target.dataset.cool === "clear" ? null : Number(target.dataset.cool);
       void send({ type: "usage:cooldown", accountId: state.activeId, durationMs }).catch(() => undefined);
@@ -206,8 +207,8 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
     const previousId = noteAccountId;
     state = next;
     noteAccountId = next.activeId;
-    if (opened && tab === "notes" && previousId !== noteAccountId) void loadLocal();
     if (opened) render();
+    if (opened && tab === "notes" && previousId !== noteAccountId) void loadLocal();
   };
   const destroy = () => {
     clearTimeout(noteTimer);
