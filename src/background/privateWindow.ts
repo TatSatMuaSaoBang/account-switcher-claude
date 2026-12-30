@@ -594,6 +594,16 @@ class PrivateTabManager {
     });
   }
 
+  async closeAccount(accountId: string): Promise<void> {
+    await this.queue(async () => {
+      const map = await this.load();
+      const tabIds = Object.values(map).filter((container) => container.accountId === accountId).map((container) => container.tabId);
+      for (const tabId of tabIds) delete map[String(tabId)];
+      await this.persist();
+      await Promise.allSettled(tabIds.map((tabId) => chrome.tabs.remove(tabId)));
+    });
+  }
+
   async tracked(tabId: number): Promise<boolean> {
     const map = await this.load();
     return map[String(tabId)] !== undefined;
@@ -637,6 +647,7 @@ export const openPrivate = (deps: SwitchDeps, accountId: string): Promise<void> 
   getManager(deps).open(accountId);
 export const privateIdle = (): Promise<void> => activeManager?.idle() ?? Promise.resolve();
 export const privateTracked = (tabId: number): Promise<boolean> => activeManager?.tracked(tabId) ?? Promise.resolve(false);
+export const privateCloseAccount = (deps: SwitchDeps, accountId: string): Promise<void> => getManager(deps).closeAccount(accountId);
 export const privateAccountIds = (): Promise<string[]> => activeManager?.accountIds() ?? Promise.resolve([]);
 export const privateAccountForTab = (tabId: number): Promise<string | null> =>
   activeManager?.accountForTab(tabId) ?? Promise.resolve(null);
