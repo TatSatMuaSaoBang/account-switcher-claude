@@ -1,3 +1,4 @@
+import { CLAUDE_HOST, CLAUDE_TAB_PATTERN } from "../shared/env";
 import type { SwitchDeps } from "./switcher";
 import type { StoredCookie } from "../shared/types";
 import { createSerialQueue } from "./serial";
@@ -5,8 +6,7 @@ import { hasLiveSession } from "./cookieJar";
 import { loginUrl, PRESERVED_COOKIES, SESSION_COOKIE } from "./claudeApi";
 
 const KEY = "cas:private-tabs";
-const CLAUDE_HOST = "claude.ai";
-const CLAUDE_PATTERN = "https://claude.ai/*";
+const CLAUDE_PATTERN = CLAUDE_TAB_PATTERN;
 
 interface PrivateTab {
   tabId: number;
