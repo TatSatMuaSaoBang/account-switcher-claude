@@ -47,7 +47,7 @@ const sessionValue = (cookies: StoredCookie[]): string | undefined =>
   cookies.find((c) => c.name === SESSION_COOKIE)?.value;
 
 function cookieKey(c: Pick<StoredCookie, "name" | "domain" | "path">): string {
-  return [c.name, c.domain.replace(/^\\./, "").toLowerCase(), c.path || "/"].join("|");
+  return [c.name, c.domain.replace(/^\./, "").toLowerCase(), c.path || "/"].join("|");
 }
 
 function defaultCookiePath(pathname: string): string {
@@ -91,7 +91,7 @@ function parseSetCookie(raw: string, responseUrl: string, nowMs: number): Parsed
     const key = (index < 0 ? attr : attr.slice(0, index)).trim().toLowerCase();
     const val = index < 0 ? "" : attr.slice(index + 1).trim();
     if (key === "domain" && val) {
-      const candidate = val.replace(/^\\./, "").toLowerCase();
+      const candidate = val.replace(/^\./, "").toLowerCase();
       if (!hostMatchesClaude(candidate) || !(url.hostname === candidate || url.hostname.endsWith("." + candidate))) return null;
       domain = "." + candidate;
       hostOnly = false;
@@ -143,7 +143,7 @@ function applyCookie(cookies: StoredCookie[], parsed: ParsedSetCookie): StoredCo
 
 function matchesCookie(c: StoredCookie, url: URL, nowMs: number): boolean {
   if (c.expirationDate !== undefined && c.expirationDate * 1000 <= nowMs) return false;
-  const domain = c.domain.replace(/^\\./, "").toLowerCase();
+  const domain = c.domain.replace(/^\./, "").toLowerCase();
   const host = url.hostname.toLowerCase();
   const domainMatches = c.hostOnly ? host === domain : host === domain || host.endsWith("." + domain);
   if (!domainMatches) return false;
@@ -240,7 +240,7 @@ function buildPreScript(accountId: string, cookies: StoredCookie[]): string {
     "    Object.defineProperty(window, '__casGetCookieOverrides', { configurable:true, value:()=>Object.fromEntries(virtualCookies) });",
     "  } catch {}",
     "})();",
-  ].join("\\n");
+  ].join("\n");
 }
 
 class PrivateTabManager {
@@ -393,6 +393,13 @@ class PrivateTabManager {
     const kept: CdpHeader[] = [];
     for (const header of paused.responseHeaders ?? []) {
       if (header.name.toLowerCase() !== "set-cookie" || header.value === undefined) {
+        kept.push(header);
+        continue;
+      }
+      const firstPair = header.value.split(";", 1)[0]?.trim() ?? "";
+      const firstEquals = firstPair.indexOf("=");
+      const responseCookieName = firstEquals > 0 ? firstPair.slice(0, firstEquals).trim() : "";
+      if (PRESERVED_COOKIES.has(responseCookieName)) {
         kept.push(header);
         continue;
       }
@@ -556,7 +563,7 @@ class PrivateTabManager {
       await this.persist();
       try {
         await this.attach(tabId, container);
-        await chrome.tabs.update(tabId, { url: loginUrl().replace(/\\/login$/, "/new") });
+        await chrome.tabs.update(tabId, { url: loginUrl().replace(/\/login$/, "/new") });
       } catch (error) {
         await this.remove(tabId);
         await chrome.tabs.remove(tabId).catch(() => undefined);
