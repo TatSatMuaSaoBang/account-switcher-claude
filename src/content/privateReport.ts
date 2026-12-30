@@ -3,17 +3,20 @@ import { paintAccent } from "./accent";
 import { ensureHost } from "./host";
 import { sendToBackground, type Push } from "../shared/messages";
 
-/**
- * Runs in private tabs. Only a page can ask claude.ai with the private cookie jar (the service worker always
- * sends the normal one), so this is how the extension learns who is really signed in there.
- */
+/** In an Incognito container, verify the live identity and persist cookie rotations only after it matches. */
 export async function reportPrivateLogin(): Promise<void> {
+  document.addEventListener("cas:cookie:set", (event) => {
+    const raw = (event as CustomEvent<{ raw?: unknown }>).detail?.raw;
+    if (typeof raw === "string") {
+      void sendToBackground({ type: "private:cookie", raw }).catch(() => console.warn("Could not update the private cookie"));
+    }
+  });
+
   const report = async () => {
     let accountId: string | null;
     try {
       accountId = (await whoAmI()).accountUuid;
     } catch (e) {
-      // Offline, a Cloudflare check, a blocked request: that says nothing about the login.
       if (!(e instanceof AuthError && e.status === 401)) return;
       accountId = null;
     }
@@ -25,6 +28,5 @@ export async function reportPrivateLogin(): Promise<void> {
     if ((msg as Push | undefined)?.type === "private:check") safely();
     return false;
   });
-  // Private windows the extension never opened a login in are left alone.
   if (await sendToBackground<boolean>({ type: "private:hello" })) safely();
 }
