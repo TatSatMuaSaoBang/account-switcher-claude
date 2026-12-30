@@ -135,6 +135,17 @@ describe("AccountStore", () => {
     expect((await fake.api.storage.local.get(STORE_KEY))[STORE_KEY]).toEqual({ version: 99, accounts: {} });
   });
 
+  it("ignores backup accounts with a non-finite savedAt timestamp", async () => {
+    await store.upsert(id("a", "a@example.com"), [cookie("local")], 10);
+    const invalid = {
+      id: "acct-b", email: "b@example.com", name: "b", label: "b", color: 1, plan: "Pro",
+      orgUuid: "org-b", cookies: [cookie("bad")], savedAt: Number.NaN, status: "ok" as const,
+    };
+    expect(await store.merge([invalid])).toBe(0);
+    expect(await store.get("acct-b")).toBeUndefined();
+    expect((await store.get("acct-a"))?.cookies[0]?.value).toBe("local");
+  });
+
   it("toPublic strips cookies", async () => {
     const { account } = await store.upsert(id("a", "a@x.example"), [cookie("secret")], 1);
     expect(JSON.stringify(toPublic(account))).not.toContain("secret");
