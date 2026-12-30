@@ -567,19 +567,19 @@ class PrivateTabManager {
         windowId = win.id;
       }
 
-      const container: PrivateTab = {
-        tabId,
-        windowId,
-        accountId,
-        storeId: await this.storeIdForTab(tabId),
-        cookies: cloneCookies(account.cookies),
-        baseCookies: cloneCookies(account.cookies),
-        baseSavedAt: account.savedAt,
-      };
-      const map = await this.load();
-      map[String(tabId)] = container;
-      await this.persist();
       try {
+        const container: PrivateTab = {
+          tabId,
+          windowId,
+          accountId,
+          storeId: await this.storeIdForTab(tabId),
+          cookies: cloneCookies(account.cookies),
+          baseCookies: cloneCookies(account.cookies),
+          baseSavedAt: account.savedAt,
+        };
+        const map = await this.load();
+        map[String(tabId)] = container;
+        await this.persist();
         await this.attach(tabId, container);
         await chrome.tabs.update(tabId, { url: loginUrl().replace(/\/login$/, "/new") });
       } catch (error) {
