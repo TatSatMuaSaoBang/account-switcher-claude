@@ -336,12 +336,21 @@ class PrivateTabManager {
   }
 
   private async attach(tabId: number, container: PrivateTab): Promise<void> {
-    await chrome.debugger.attach({ tabId }, "1.3");
+    const target = { tabId };
+    const knownTargets = await chrome.debugger.getTargets();
+    const alreadyAttached = knownTargets.some((item) => item.tabId === tabId && item.attached);
+    if (alreadyAttached) {
+      // A service-worker restart may leave this extension's debugger session attached.
+      // Probe it: if another debugger owns the tab, fail closed instead of taking it over.
+      await chrome.debugger.sendCommand(target, "Page.enable");
+    } else {
+      await chrome.debugger.attach(target, "1.3");
+    }
     try {
-      await this.installTarget({ tabId }, container, "page");
-      await this.syncPageCookies({ tabId }, container);
+      await this.installTarget(target, container, "page");
+      await this.syncPageCookies(target, container);
     } catch (error) {
-      await chrome.debugger.detach({ tabId }).catch(() => undefined);
+      if (!alreadyAttached) await chrome.debugger.detach(target).catch(() => undefined);
       throw error;
     }
   }
