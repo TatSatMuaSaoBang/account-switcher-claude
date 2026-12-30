@@ -35,7 +35,8 @@ await Promise.all([
 ]);
 
 const manifest = JSON.parse(await readFile("src/manifest.json", "utf8"));
-manifest.host_permissions = [pattern];
+const extraHostPermissions = (manifest.host_permissions ?? []).filter((permission) => permission !== "https://claude.ai/*");
+manifest.host_permissions = [...new Set([pattern, ...extraHostPermissions])];
 for (const cs of manifest.content_scripts) cs.matches = [pattern];
 await writeFile(`${out}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`);
 
