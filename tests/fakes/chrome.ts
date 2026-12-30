@@ -312,6 +312,9 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
   const debuggerOnDetach = new FakeEvent<(source: { tabId: number; sessionId?: string }, reason: string) => void>();
   const debuggerApi = {
     onEvent: debuggerOnEvent,
+    async getTargets(): Promise<{ tabId: number; attached: boolean }[]> {
+      return [...tabMap.keys()].map((tabId) => ({ tabId, attached: debuggerAttached.has(tabId) }));
+    },
     onDetach: debuggerOnDetach,
     async attach(target: { tabId?: number }, _version: string): Promise<void> {
       if (target.tabId === undefined || debuggerAttached.has(target.tabId)) throw new Error("Debugger is already attached or target is missing.");
