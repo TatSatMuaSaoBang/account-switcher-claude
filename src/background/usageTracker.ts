@@ -291,6 +291,15 @@ export class UsageTracker {
     });
   }
 
+  forget(accountId: string): Promise<void> {
+    return queue(async () => {
+      const state = await this.load();
+      delete state.accounts[accountId];
+      if (state.active?.accountId === accountId) state.active = null;
+      await this.save(state);
+    });
+  }
+
   async getAllSummaries(): Promise<Record<string, UsageSummary>> {
     return queue(async () => {
       const now = this.now();
