@@ -44,7 +44,7 @@ export async function createPreUpdateBackup(
   previousVersion = chrome.runtime.getManifest().version,
   now = Date.now(),
 ): Promise<PreUpdateSnapshot> {
-  const all = await area.get(null);
+  const all = await area.get();
   const data = Object.fromEntries(Object.entries(all).filter(([key]) => key !== PRE_UPDATE_BACKUP_KEY));
   const snapshot: PreUpdateSnapshot = { schemaVersion: 1, capturedAt: now, previousVersion, data };
   await area.set({ [PRE_UPDATE_BACKUP_KEY]: snapshot });
@@ -54,7 +54,7 @@ export async function createPreUpdateBackup(
 export async function restorePreUpdateBackup(area: chrome.storage.StorageArea = chrome.storage.local): Promise<boolean> {
   const value = (await area.get(PRE_UPDATE_BACKUP_KEY))[PRE_UPDATE_BACKUP_KEY] as PreUpdateSnapshot | undefined;
   if (!value || value.schemaVersion !== 1 || !value.data || typeof value.data !== "object") return false;
-  const current = await area.get(null);
+  const current = await area.get();
   const remove = Object.keys(current).filter((key) => key !== PRE_UPDATE_BACKUP_KEY && !(key in value.data));
   if (remove.length) await area.remove(remove);
   await area.set(value.data);
