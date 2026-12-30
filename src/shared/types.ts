@@ -53,6 +53,7 @@ export interface Prefs {
   blur?: number; // wallpaper, px
   dim?: number; // wallpaper, %
   background?: string; // data: image behind the popup
+  lastBackupAt?: number;
 }
 
 export interface RememberedResource {
