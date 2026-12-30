@@ -18,7 +18,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, ORIGIN);
   const key = /sessionKey=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
   const who = key && !revoked.has(key) ? key.split("~")[0] : null;
-  requests.push(url.pathname);
+  requests.push({ pathname: url.pathname, session: key ?? null, who });
   if (url.pathname === "/api/bootstrap") {
     res.writeHead(200, { "content-type": "application/json" });
     const account = who && {
@@ -75,31 +75,42 @@ async function setup() {
 }
 
 const cases = {
-  async "opens the account privately and leaves the normal window alone"(t) {
+  async "keeps two different accounts isolated in two tabs of one Incognito window"(t) {
+    assert.equal((await t.openPrivate("alice")).ok, true);
     assert.equal((await t.openPrivate("bob")).ok, true);
-    await until(async () => (await t.privateTabs()).length === 1, "the private tab");
-    assert.equal(await t.session("private"), "bob");
+    await until(async () => (await t.privateTabs()).length === 2, "both private tabs");
+    await until(async () =>
+      requests.some((r) => r.pathname === "/api/bootstrap" && r.who === "alice") &&
+      requests.some((r) => r.pathname === "/api/bootstrap" && r.who === "bob"),
+    "both accounts to reach the identity endpoint");
+    const targets = await t.privateTabs();
+    const pages = await Promise.all(targets.map((target) => t.browser.attach(target.targetId)));
+    const identities = await Promise.all(pages.map((page) => page.eval("document.body.textContent")));
+    assert.deepEqual(identities.sort(), ["alice", "bob"]);
+    assert.equal(await t.session("private"), null, "account cookies must not enter Chrome's shared Incognito jar");
     assert.equal(await t.session("normal"), "alice");
   },
 
-  async "keeps a session that was renewed inside the private window"(t) {
+  async "persists a rotated session without writing it to the shared Incognito cookie jar"(t) {
     renewOnNextPage = true;
     await t.openPrivate("alice");
-    await until(async () => (await t.session("private")) === "alice~renewed", "the renewal");
-    await sleep(1200);
-    await t.switchTo("bob");
-    await t.switchTo("alice");
-    const state = await t.state();
-    assert.equal(state.error, null);
-    assert.equal(state.activeId, "u-alice");
-    assert.equal(await t.session("normal"), "alice~renewed");
+    await until(async () => requests.some((r) => r.pathname === "/new" && r.session === "alice~renewed"), "the rotated private request");
+    await until(async () => {
+      await t.switchTo("bob");
+      await t.switchTo("alice");
+      return (await t.session("normal")) === "alice~renewed";
+    }, "the rotated session to be saved to Alice's profile", 8000);
+    assert.equal(await t.session("private"), null);
+    assert.equal((await t.state()).error, null);
   },
 
-  async "is not blocked by a signed-out private window"(t) {
+  async "opens an account in a new tab beside an untracked private window"(t) {
     await t.openWindow(`${ORIGIN}/login`);
-    await until(async () => (await t.privateTabs()).length === 1, "the private tab");
+    await until(async () => (await t.privateTabs()).length === 1, "the user's private tab");
     const reply = await t.openPrivate("bob");
     assert.equal(reply.ok, true, reply.error);
+    await until(async () => (await t.privateTabs()).length === 2, "the account's private tab");
+    await until(async () => requests.some((r) => r.pathname === "/api/bootstrap" && r.who === "bob"), "Bob's private identity check");
   },
 
   async "does not switch the normal window from a popup opened in a private window"(t) {
@@ -118,18 +129,21 @@ const cases = {
     assert.equal(await t.session("normal"), "alice");
   },
 
-  async "does not pass another login off as the account, or save it"(t) {
+  async "restores the assigned account if a tab receives a different login"(t) {
     await t.openPrivate("bob");
     const [target] = await until(async () => {
       const tabs = await t.privateTabs();
       return tabs.length === 1 && tabs;
-    }, "the private tab");
+    }, "Bob's private tab");
     const tab = await t.browser.attach(target.targetId);
     await sleep(800);
     await tab.eval(`location.href = "/as?u=carol"`);
-    await sleep(1500);
-    const reply = await t.openPrivate("bob");
-    assert.equal(reply.ok, false, "a second 'bob' window would really have been carol");
+    await until(async () => requests.some((r) => r.pathname === "/api/bootstrap" && r.who === "bob"), "the assigned account to be restored");
+    await until(async () => (await t.privateTabs()).length === 1, "the private tab to remain open");
+    const current = await (await t.browser.attach((await t.privateTabs())[0].targetId)).eval("document.body.textContent");
+    assert.equal(current, "bob");
+    const second = await t.openPrivate("bob");
+    assert.equal(second.ok, true, second.error);
     assert.deepEqual((await t.state()).accounts.map((a) => a.id).sort(), ["u-alice", "u-bob"]);
   },
 
@@ -143,7 +157,7 @@ const cases = {
     requests.length = 0;
     await t.openWindow(`${ORIGIN}/login`);
     await sleep(2000);
-    assert.equal(requests.filter((r) => r === "/api/bootstrap").length, 0);
+    assert.equal(requests.filter((r) => r.pathname === "/api/bootstrap").length, 0);
   },
 
   async "forgets its private login once every private window is closed"(t) {
