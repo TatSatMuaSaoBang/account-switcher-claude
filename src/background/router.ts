@@ -84,8 +84,9 @@ export async function buildUiState(deps: RouterDeps): Promise<UiState> {
     const snap = all[a.id];
     if (snap) usage[a.id] = snap;
   }
+  const privateIds = (await deps.privateAccountIds?.()) ?? [];
   return {
-    ...(await deps.privateAccountIds?.()).length ? { privateIds: await deps.privateAccountIds?.() } : {},
+    ...(privateIds.length ? { privateIds } : {}),
     accounts,
     activeId: s.activeId,
     prefs: s.prefs,
