@@ -294,6 +294,7 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
     if (el.dataset.action === "note" && el.dataset.id) fire({ type: "account:update", accountId: el.dataset.id, patch: { note: el.value } });
     if (el.dataset.action === "tags" && el.dataset.id) fire({ type: "usage:setMeta", accountId: el.dataset.id, patch: { tags: el.value.split(",").map((x) => x.trim()).filter(Boolean) } });
     if (el.dataset.action === "dailyLimit" && el.dataset.id) fire({ type: "usage:setMeta", accountId: el.dataset.id, patch: { dailyLimitMs: el.value ? Number(el.value) * 60_000 : null } });
+    if (el.dataset.action === "defaultUrl" && el.dataset.id) fire({ type: "usage:setMeta", accountId: el.dataset.id, patch: { defaultUrl: el.value.trim() } });
     if (el.dataset.action === "rename" && el.dataset.id) fire({ type: "account:update", accountId: el.dataset.id, patch: { label: el.value } });
   });
 
