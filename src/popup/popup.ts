@@ -29,7 +29,7 @@ const isEditable = (t: EventTarget | null): boolean =>
 export function mount(root: HTMLElement, send: Send, initial: UiState, now: () => number = Date.now) {
   let state = initial;
   let failure: string | null = null; // the last request the background answered with an error
-  const view: ViewState = { screen: "list", confirmRemoveId: null, sortMode: "manual", chip: "all", query: "" };
+  const view: ViewState = { screen: "list", confirmRemoveId: null, sortMode: "manual", chip: "all", query: "", tag: null };
   const doc = root.ownerDocument;
 
   let lastHtml: string | null = null;
@@ -50,7 +50,7 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
   const applyFilter = () => {
     const find = root.querySelector<HTMLInputElement>("#find");
     if (find && find.value !== query) find.value = query;
-    const matches = new Set(filterAccounts(state.accounts, state.activity ?? {}, { chip: view.chip, query }, Date.now()).map((a) => a.id));
+    const matches = new Set(filterAccounts(state.accounts, state.activity ?? {}, { chip: view.chip, query, tag: view.tag }, Date.now()).map((a) => a.id));
     for (const card of root.querySelectorAll<HTMLElement>(".card[data-account-id]")) {
       card.hidden = !matches.has(card.dataset.accountId ?? "");
     }
@@ -277,6 +277,10 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
       view.sortMode = el.value as ViewState["sortMode"];
       draw();
     }
+    if (el.id === "tag") {
+      view.tag = el.value || null;
+      draw();
+    }
     if (file && (kind === "avatar" || kind === "background")) {
       const id = el.dataset.id ?? "";
       shrink(file, kind === "avatar").then(
@@ -288,6 +292,8 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
       );
     }
     if (el.dataset.action === "note" && el.dataset.id) fire({ type: "account:update", accountId: el.dataset.id, patch: { note: el.value } });
+    if (el.dataset.action === "tags" && el.dataset.id) fire({ type: "usage:setMeta", accountId: el.dataset.id, patch: { tags: el.value.split(",").map((x) => x.trim()).filter(Boolean) } });
+    if (el.dataset.action === "dailyLimit" && el.dataset.id) fire({ type: "usage:setMeta", accountId: el.dataset.id, patch: { dailyLimitMs: el.value ? Number(el.value) * 60_000 : null } });
     if (el.dataset.action === "rename" && el.dataset.id) fire({ type: "account:update", accountId: el.dataset.id, patch: { label: el.value } });
   });
 
