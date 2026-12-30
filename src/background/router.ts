@@ -8,7 +8,7 @@ import type { AddAccountFlow } from "./addAccount";
 import { openAs, type RescueTracker } from "./rescue";
 import type { Switcher } from "./switcher";
 import { USAGE_MAX_AGE_MS, type UsageService } from "./usage";
-import { buildUsageCsv, createFullBackup, downloadTextFile, restoreFullBackup } from "./fileBackup";
+import { buildUsageCsv, createFullBackup, downloadTextFile, LAST_BACKUP_ACCOUNT_IDS_KEY, restoreFullBackup } from "./fileBackup";
 import { UsageTracker } from "./usageTracker";
 import { ServiceHealthTracker } from "./serviceHealth";
 import { checkLatestRelease, restorePreUpdateBackup, PRE_UPDATE_BACKUP_KEY, UPDATE_INFO_KEY } from "./updater";
@@ -110,6 +110,8 @@ export async function buildUiState(deps: RouterDeps): Promise<UiState> {
   ]);
   const updateInfo = (await deps.area.get(UPDATE_INFO_KEY))[UPDATE_INFO_KEY] as UiState["updateInfo"];
   const preUpdateBackupAvailable = Boolean((await deps.area.get(PRE_UPDATE_BACKUP_KEY))[PRE_UPDATE_BACKUP_KEY]);
+  const lastBackupAccountIds = (await deps.area.get(LAST_BACKUP_ACCOUNT_IDS_KEY))[LAST_BACKUP_ACCOUNT_IDS_KEY];
+  const backupNeedsUpdate = Array.isArray(lastBackupAccountIds) && accounts.some((account) => !lastBackupAccountIds.includes(account.id));
   return {
     ...(privateId ? { privateId } : {}),
     activity,
@@ -117,6 +119,7 @@ export async function buildUiState(deps: RouterDeps): Promise<UiState> {
     serviceHealth,
     ...(updateInfo ? { updateInfo } : {}),
     preUpdateBackupAvailable,
+    backupNeedsUpdate,
     accounts,
     activeId: s.activeId,
     prefs: s.prefs,
