@@ -25,6 +25,28 @@ describe("UsageTracker", () => {
     expect(summary?.today.opens).toBe(0);
   });
 
+  it("stops counting when the active tab closes", async () => {
+    const fake = installChromeFake();
+    let now = new Date(2026, 10, 2, 10, 0).getTime();
+    const tracker = new UsageTracker(fake.chrome.storage.local, () => now);
+    await tracker.setActive("acct-a", 10);
+    now += 60_000;
+    await tracker.clearActiveTab(10);
+    now += 5 * 60_000;
+    await tracker.flushActive();
+    expect((await tracker.getSummary("acct-a"))?.activeMsToday).toBe(60_000);
+  });
+
+  it("flushes active dwell before returning a backup snapshot", async () => {
+    const fake = installChromeFake();
+    let now = new Date(2026, 10, 2, 10, 0).getTime();
+    const tracker = new UsageTracker(fake.chrome.storage.local, () => now);
+    await tracker.setActive("acct-a", 10);
+    now += 45_000;
+    const snapshot = await tracker.exportState();
+    expect(snapshot.accounts["acct-a"]?.today.activeMs).toBe(45_000);
+  });
+
   it("clears future/corrupt rolling-window timestamps on read", async () => {
     const fake = installChromeFake();
     const now = new Date(2026, 10, 2, 10, 0).getTime();
