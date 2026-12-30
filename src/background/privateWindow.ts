@@ -157,28 +157,30 @@ function matchesCookie(c: StoredCookie, url: URL, nowMs: number): boolean {
   return true;
 }
 
-function pageCookieValues(cookies: StoredCookie[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const c of cookies) if (!c.httpOnly && !PRESERVED_COOKIES.has(c.name)) out[c.name] = c.value;
-  return out;
+function pageCookieValues(cookies: StoredCookie[]): StoredCookie[] {
+  return cookies.filter((cookie) => !cookie.httpOnly && !PRESERVED_COOKIES.has(cookie.name)).map((cookie) => ({ ...cookie }));
 }
 
-/** Runs before site JavaScript; the page only sees namespaced storage and its own non-HttpOnly cookies. */
+/** Runs before site JavaScript; storage and non-HttpOnly cookies are namespaced per tab/account. */
 function buildPreScript(accountId: string, cookies: StoredCookie[]): string {
   const prefix = JSON.stringify("__cas_" + accountId + "__:");
   const cookieValues = JSON.stringify(pageCookieValues(cookies));
+  const httpOnlyNames = JSON.stringify([...new Set(cookies.filter((cookie) => cookie.httpOnly).map((cookie) => cookie.name))]);
   return [
     "(() => {",
     "  const PREFIX = " + prefix + ";",
-    "  let virtualCookies = new Map(Object.entries(" + cookieValues + "));",
+    "  const HTTP_ONLY_NAMES = new Set(" + httpOnlyNames + ");",
+    "  const cookieKey = (c) => c.name + '|' + c.domain + '|' + c.path;",
+    "  let virtualCookies = new Map((" + cookieValues + ").map((c) => [cookieKey(c), c]));",
     "  const patchStorage = (storage) => {",
     "    try {",
     "      const get = storage.getItem.bind(storage);",
     "      const set = storage.setItem.bind(storage);",
     "      const remove = storage.removeItem.bind(storage);",
-    "      const clearNative = storage.clear.bind(storage);",
     "      const keyNative = storage.key.bind(storage);",
-    "      const ownKeys = () => { const out=[]; for(let i=0;i<storage.length;i++){ const k=keyNative(i); if(k && k.startsWith(PREFIX)) out.push(k); } return out; };",
+    "      const lengthDescriptor = Object.getOwnPropertyDescriptor(Storage.prototype, 'length');",
+    "      const nativeLength = () => lengthDescriptor?.get ? lengthDescriptor.get.call(storage) : 0;",
+    "      const ownKeys = () => { const out=[]; for(let i=0,n=nativeLength();i<n;i++){ const k=keyNative(i); if(k && k.startsWith(PREFIX)) out.push(k); } return out; };",
     "      Object.defineProperties(storage, {",
     "        getItem: { configurable:true, value:(k)=>get(PREFIX + String(k)) },",
     "        setItem: { configurable:true, value:(k,v)=>set(PREFIX + String(k), String(v)) },",
@@ -190,58 +192,55 @@ function buildPreScript(accountId: string, cookies: StoredCookie[]): string {
     "    } catch {}",
     "  };",
     "  try { patchStorage(window.localStorage); patchStorage(window.sessionStorage); } catch {}",
-    "  try { const sw=navigator.serviceWorker; if(sw) Object.defineProperty(Object.getPrototypeOf(sw), \"register\", {configurable:true,value:()=>Promise.reject(new DOMException(\"Service workers are disabled in isolated Claude tabs\",\"SecurityError\"))}); } catch {}",
+    "  try { const sw=navigator.serviceWorker; if(sw) Object.defineProperty(Object.getPrototypeOf(sw), 'register', {configurable:true,value:()=>Promise.reject(new DOMException('Service workers are disabled in isolated Claude tabs','SecurityError'))}); } catch {}",
     "  try {",
     "    const idb = window.indexedDB;",
     "    const open = idb.open.bind(idb);",
     "    const del = idb.deleteDatabase.bind(idb);",
     "    Object.defineProperty(idb, 'open', { configurable:true, value:(name,...args)=>open(PREFIX + String(name), ...args) });",
     "    Object.defineProperty(idb, 'deleteDatabase', { configurable:true, value:(name,...args)=>del(PREFIX + String(name), ...args) });",
-    "    if (idb.databases) {",
-    "      const databases = idb.databases.bind(idb);",
-    "      Object.defineProperty(idb, 'databases', { configurable:true, value:async()=> (await databases()).filter(d=>d.name?.startsWith(PREFIX)).map(d=>({...d,name:d.name.slice(PREFIX.length)})) });",
-    "    }",
+    "    if (idb.databases) { const databases=idb.databases.bind(idb); Object.defineProperty(idb,'databases',{configurable:true,value:async()=> (await databases()).filter(d=>d.name?.startsWith(PREFIX)).map(d=>({...d,name:d.name.slice(PREFIX.length)}))}); }",
     "  } catch {}",
     "  try {",
     "    const cacheStorage = window.caches;",
-    "    const proto = Object.getPrototypeOf(cacheStorage);",
-    "    const open = cacheStorage.open.bind(cacheStorage);",
-    "    const del = cacheStorage.delete.bind(cacheStorage);",
-    "    const has = cacheStorage.has.bind(cacheStorage);",
-    "    const keys = cacheStorage.keys.bind(cacheStorage);",
-    "    const match = cacheStorage.match.bind(cacheStorage);",
+    "    const open = cacheStorage.open.bind(cacheStorage), del = cacheStorage.delete.bind(cacheStorage), has = cacheStorage.has.bind(cacheStorage), keys = cacheStorage.keys.bind(cacheStorage);",
     "    Object.defineProperties(cacheStorage, {",
     "      open: { configurable:true, value:(name)=>open(PREFIX + String(name)) },",
     "      delete: { configurable:true, value:(name)=>del(PREFIX + String(name)) },",
     "      has: { configurable:true, value:(name)=>has(PREFIX + String(name)) },",
     "      keys: { configurable:true, value:async()=> (await keys()).filter(k=>k.startsWith(PREFIX)).map(k=>k.slice(PREFIX.length)) },",
-    "      match: { configurable:true, value:async(request, options)=> { const names=await keys(); for(const name of names){ if(!name.startsWith(PREFIX)) continue; const cache=await open(name); const hit=await cache.match(request,options); if(hit) return hit; } return undefined; } }",
+    "      match: { configurable:true, value:async(request, options)=> { const names=await keys(); for(const name of names){ if(name.startsWith(PREFIX)){ const hit=await (await open(name)).match(request,options); if(hit) return hit; } } return undefined; } }",
     "    });",
-    "    void proto;",
-    "    void match;",
     "  } catch {}",
     "  try {",
     "    const NativeChannel = window.BroadcastChannel;",
     "    if (NativeChannel) window.BroadcastChannel = class extends NativeChannel { constructor(name){ super(PREFIX + String(name)); } };",
     "  } catch {}",
     "  try {",
+    "    const NativeSharedWorker = window.SharedWorker;",
+    "    if (NativeSharedWorker) window.SharedWorker = class extends NativeSharedWorker { constructor(url, options={}) { const opts=typeof options==='string'?{name:options}:{...options}; opts.name=PREFIX+String(opts.name??''); super(url,opts); } };",
+    "  } catch {}",
+    "  try { const locks=navigator.locks; if(locks){ const request=locks.request.bind(locks); Object.defineProperty(locks,'request',{configurable:true,value:(name,...args)=>request(PREFIX+String(name),...args)}); } } catch {}",
+    "  const cookieDomainMatches = (cookie) => { const host=location.hostname.toLowerCase(), domain=String(cookie.domain||host).replace(/^\\./,'').toLowerCase(); return cookie.hostOnly ? host===domain : host===domain || host.endsWith('.'+domain); };",
+    "  const cookiePathMatches = (cookie) => { const path=String(cookie.path||'/'), current=location.pathname||'/'; return current===path || current.startsWith(path.endsWith('/')?path:path+'/'); };",
+    "  const visibleCookies = () => [...virtualCookies.values()].filter(c=>cookieDomainMatches(c)&&cookiePathMatches(c)&&(!c.secure||location.protocol==='https:')&&(!c.expirationDate||c.expirationDate*1000>Date.now())).sort((a,b)=>b.path.length-a.path.length);",
+    "  try {",
     "    Object.defineProperty(Document.prototype, 'cookie', {",
     "      configurable:true,",
-    "      get:()=>Array.from(virtualCookies.entries()).map(([k,v])=>k+'='+v).join('; '),",
+    "      get:()=>visibleCookies().map(c=>c.name+'='+c.value).join('; '),",
     "      set:(raw)=>{",
-    "        const text=String(raw); const first=text.split(';',1)[0].trim(); const eq=first.indexOf('='); if(eq<=0) return;",
-    "        const name=first.slice(0,eq).trim(); const value=first.slice(eq+1).trim();",
-    "        const attrs=text.split(';').slice(1).map(x=>x.trim().toLowerCase());",
-    "        const dead=attrs.some(x=>x==='max-age=0' || x.startsWith('expires=') && Date.parse(x.slice(8)) <= Date.now());",
-    "        if(dead) virtualCookies.delete(name); else virtualCookies.set(name,value);",
+    "        const text=String(raw); const pieces=text.split(';'); const first=(pieces.shift()||'').trim(); const eq=first.indexOf('='); if(eq<=0) return;",
+    "        const name=first.slice(0,eq).trim(); const value=first.slice(eq+1).trim(); if(!name||HTTP_ONLY_NAMES.has(name)) return;",
+    "        const attrs=pieces.map(x=>x.trim()); const parsed={name,value,domain:location.hostname,hostOnly:true,path:(location.pathname||'/').slice(0,(location.pathname||'/').lastIndexOf('/')+1)||'/',secure:false,httpOnly:false,sameSite:'unspecified'};",
+    "        let expires; let maxAge;",
+    "        for(const attr of attrs){ const i=attr.indexOf('='); const key=(i<0?attr:attr.slice(0,i)).trim().toLowerCase(); const val=i<0?'':attr.slice(i+1).trim(); if(key==='domain'&&val){ const d=val.replace(/^\\./,'').toLowerCase(); if(!(location.hostname===d||location.hostname.endsWith('.'+d))) return; parsed.domain='.'+d; parsed.hostOnly=false; } else if(key==='path'&&val.startsWith('/')) parsed.path=val; else if(key==='secure') parsed.secure=true; else if(key==='max-age'&&val) maxAge=Number(val); else if(key==='expires'&&val) expires=Date.parse(val)/1000; else if(key==='samesite') parsed.sameSite=val.toLowerCase(); }",
+    "        if(maxAge!==undefined) expires=Date.now()/1000+maxAge;",
+    "        const key=cookieKey(parsed); if(maxAge!==undefined&&maxAge<=0 || expires!==undefined&&expires*1000<=Date.now()) virtualCookies.delete(key); else { if(expires!==undefined) parsed.expirationDate=expires; virtualCookies.set(key,parsed); }",
     "        document.dispatchEvent(new CustomEvent('cas:cookie:set',{detail:{raw:text}}));",
     "      }",
     "    });",
-    "    document.addEventListener('cas:cookie:replace',(event)=>{",
-    "      const next=event.detail && typeof event.detail==='object' ? event.detail : {};",
-    "      virtualCookies=new Map(Object.entries(next));",
-    "    });",
-    "    Object.defineProperty(window, '__casGetCookieOverrides', { configurable:true, value:()=>Object.fromEntries(virtualCookies) });",
+    "    document.addEventListener('cas:cookie:replace',(event)=>{ const next=Array.isArray(event.detail)?event.detail:[]; virtualCookies=new Map(next.map(c=>[cookieKey(c),c])); });",
+    "    Object.defineProperty(window, '__casGetCookieOverrides', { configurable:true, value:()=>visibleCookies().map(c=>({...c})) });",
     "  } catch {}",
     "})();",
   ].join("\n");
@@ -358,17 +357,29 @@ class PrivateTabManager {
   private async cookiesForRequest(container: PrivateTab, requestUrl: string, accountCookies: StoredCookie[] = container.cookies): Promise<string> {
     const url = new URL(requestUrl);
     const now = this.deps.now();
-    const jar = new Map<string, string>();
-    for (const cookie of accountCookies) {
-      if (PRESERVED_COOKIES.has(cookie.name) || !matchesCookie(cookie, url, now)) continue;
-      jar.set(cookie.name, cookie.value);
-    }
-    // Cloudflare challenge cookies remain browser-bound and are deliberately shared by Chrome's private store.
+    const jar: StoredCookie[] = accountCookies.filter(
+      (cookie) => !PRESERVED_COOKIES.has(cookie.name) && matchesCookie(cookie, url, now),
+    );
+    // Keep the browser-bound Cloudflare cookies requested by the prototype, but apply normal
+    // domain/path/secure/expiry matching so unrelated challenge cookies are not sent.
     const cloudflare = await chrome.cookies.getAll({ domain: CLAUDE_HOST, storeId: container.storeId });
     for (const cookie of cloudflare) {
-      if (PRESERVED_COOKIES.has(cookie.name)) jar.set(cookie.name, cookie.value);
+      if (!PRESERVED_COOKIES.has(cookie.name)) continue;
+      const stored: StoredCookie = {
+        name: cookie.name,
+        value: cookie.value,
+        domain: cookie.domain,
+        path: cookie.path,
+        secure: cookie.secure,
+        httpOnly: cookie.httpOnly,
+        sameSite: String(cookie.sameSite ?? "unspecified") as StoredCookie["sameSite"],
+        hostOnly: cookie.hostOnly,
+        ...(cookie.expirationDate !== undefined ? { expirationDate: cookie.expirationDate } : {}),
+      };
+      if (matchesCookie(stored, url, now)) jar.push(stored);
     }
-    return [...jar.entries()].map(([name, value]) => name + "=" + value).join("; ");
+    jar.sort((a, b) => b.path.length - a.path.length);
+    return jar.map((cookie) => cookie.name + "=" + cookie.value).join("; ");
   }
 
   private async syncPageCookies(target: DebugTarget, container: PrivateTab): Promise<void> {
@@ -594,7 +605,7 @@ class PrivateTabManager {
       for (const [key, container] of Object.entries(map)) {
         const tabId = Number(key);
         const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-        if (!tab || !tab.incognito || !tab.url?.startsWith("https://claude.ai/")) {
+        if (!tab || !tab.incognito || !tab.url?.startsWith(CLAUDE_ORIGIN + "/")) {
           delete map[key];
           continue;
         }
