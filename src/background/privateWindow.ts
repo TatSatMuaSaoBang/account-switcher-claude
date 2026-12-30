@@ -1,4 +1,4 @@
-import { CLAUDE_HOST, CLAUDE_TAB_PATTERN } from "../shared/env";
+import { CLAUDE_HOST, CLAUDE_ORIGIN, CLAUDE_TAB_PATTERN } from "../shared/env";
 import type { SwitchDeps } from "./switcher";
 import type { StoredCookie } from "../shared/types";
 import { createSerialQueue } from "./serial";
@@ -68,7 +68,7 @@ function parseSetCookie(raw: string, responseUrl: string, nowMs: number): Parsed
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || !isClaudeHost(url.hostname)) return null;
+  if (url.origin !== CLAUDE_ORIGIN || !isClaudeHost(url.hostname)) return null;
 
   const parts = raw.split(";");
   const first = (parts.shift() ?? "").trim();
