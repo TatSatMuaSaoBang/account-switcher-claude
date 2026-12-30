@@ -158,7 +158,7 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
     } else if (target.dataset.tab) {
       tab = target.dataset.tab as DockTab;
       render();
-      if (tab === "notes") void loadLocal();
+      if (tab === "notes" || tab === "prompts") void loadLocal();
     } else if (target.dataset.noteMode) {
       noteMode = target.dataset.noteMode as NoteMode;
       render();
