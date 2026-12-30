@@ -68,6 +68,7 @@ function sanitizePrefs(p: Prefs): Prefs {
     ...([0, 70, 90].includes(p.nudgeAt ?? -1) ? { nudgeAt: p.nudgeAt } : {}),
     ...(["sunset", "ocean", "forest"].includes(p.scene ?? "") ? { scene: p.scene } : {}),
     ...(isImage(p.background, 1_000_000) ? { background: p.background } : {}),
+    ...(typeof p.lastBackupAt === "number" && Number.isFinite(p.lastBackupAt) && p.lastBackupAt > 0 ? { lastBackupAt: p.lastBackupAt } : {}),
   };
 }
 
