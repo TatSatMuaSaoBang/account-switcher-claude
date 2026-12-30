@@ -70,6 +70,8 @@ export async function createFullBackup(
     schemaVersion: FULL_BACKUP_SCHEMA,
     encrypted: await sealValue(payload, passphrase),
   };
+  await area.set({ [LAST_BACKUP_KEY]: now });
+  await store.updatePrefs({ lastBackupAt: now });
   return JSON.stringify(file, null, 2);
 }
 
