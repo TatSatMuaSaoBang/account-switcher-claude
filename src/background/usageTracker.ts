@@ -125,7 +125,7 @@ function cleanRecord(value: unknown, today: string): AccountUsageRecord {
   const todayBucket = rawToday?.day === today
     ? cleanBucket(rawToday, today)
     : emptyBucket(today);
-  if (rawToday && typeof rawToday.day === "string" && rawToday.day < today && /^\\d{4}-\\d{2}-\\d{2}$/.test(rawToday.day)) {
+  if (rawToday && typeof rawToday.day === "string" && rawToday.day < today && /^\d{4}-\d{2}-\d{2}$/.test(rawToday.day)) {
     history[rawToday.day] = cleanBucket(rawToday, rawToday.day);
   }
   return {
