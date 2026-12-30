@@ -150,7 +150,10 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
 
   const render = () => {
     host.toggleAttribute("data-privacy", Boolean(state?.prefs.privacyMode));
-    host.innerHTML = `<button class="cas-dock-fab" data-dock-toggle aria-expanded="${opened}" title="Claude quick dock">${opened ? "×" : "✦"}</button>
+    const health = state?.activeId ? state.serviceHealth?.[state.activeId] : undefined;
+    const healthLevel = health?.lastStatus === 429 ? "pause" : health?.challenge ? "caution" : "ok";
+    const accountLabel = activeAccount()?.label ?? "No active account";
+    host.innerHTML = `<button class="cas-dock-fab" data-health="${healthLevel}" data-dock-toggle aria-expanded="${opened}" title="${html(accountLabel)} · Claude quick dock">${opened ? "×" : "✦"}</button>
       ${opened ? `<section class="cas-dock-window" aria-label="Claude quick dock">
         <header class="cas-dock-head"><strong>Quick dock</strong><button data-dock-close aria-label="Close">×</button></header>
         <nav class="cas-dock-tabs">
