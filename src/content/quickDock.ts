@@ -89,17 +89,19 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
   const noteKey = () => noteMode === "universal" ? UNIVERSAL_NOTE_KEY : noteAccountId ? `cas:note:account:${noteAccountId}` : UNIVERSAL_NOTE_KEY;
 
   const loadLocal = async () => {
-    const data = await chrome.storage.local.get([noteKey(), LAST_PROMPT_KEY, SNIPPETS_KEY]);
-    const note = data[noteKey()];
-    const area = host.querySelector<HTMLTextAreaElement>("[data-note]");
-    if (area) area.value = typeof note === "string" ? note : "";
+    const key = noteKey();
+    const data = await chrome.storage.local.get([key, LAST_PROMPT_KEY, SNIPPETS_KEY]);
     if (isPrompt(data[LAST_PROMPT_KEY])) lastPrompt = data[LAST_PROMPT_KEY];
     if (Array.isArray(data[SNIPPETS_KEY])) {
       snippets = data[SNIPPETS_KEY].filter((x): x is PromptSnippet =>
         x && typeof x.id === "string" && typeof x.text === "string" && typeof x.createdAt === "number",
       ).slice(-30);
     }
-    if (opened) render();
+    if (opened && tab === "prompts") render();
+    if (opened && tab === "notes") {
+      const area = host.querySelector<HTMLTextAreaElement>("[data-note]");
+      if (area) area.value = typeof data[key] === "string" ? data[key] as string : "";
+    }
   };
 
   const isPrompt = (value: unknown): value is PromptLast =>
