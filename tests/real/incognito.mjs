@@ -95,11 +95,10 @@ const cases = {
     renewOnNextPage = true;
     await t.openPrivate("alice");
     await until(async () => requests.some((r) => r.pathname === "/new" && r.session === "alice~renewed"), "the rotated private request");
-    await until(async () => {
-      await t.switchTo("bob");
-      await t.switchTo("alice");
-      return (await t.session("normal")) === "alice~renewed";
-    }, "the rotated session to be saved to Alice's profile", 8000);
+    await sleep(1000);
+    await t.switchTo("bob");
+    await t.switchTo("alice");
+    await until(async () => (await t.session("normal")) === "alice~renewed", "the rotated session to be saved to Alice's profile", 8000);
     assert.equal(await t.session("private"), null);
     assert.equal((await t.state()).error, null);
   },
@@ -137,8 +136,9 @@ const cases = {
     }, "Bob's private tab");
     const tab = await t.browser.attach(target.targetId);
     await sleep(800);
+    const beforeMismatch = requests.length;
     await tab.eval(`location.href = "/as?u=carol"`);
-    await until(async () => requests.some((r) => r.pathname === "/api/bootstrap" && r.who === "bob"), "the assigned account to be restored");
+    await until(async () => requests.slice(beforeMismatch).some((r) => r.pathname === "/api/bootstrap" && r.who === "bob"), "the assigned account to be restored");
     await until(async () => (await t.privateTabs()).length === 1, "the private tab to remain open");
     const current = await (await t.browser.attach((await t.privateTabs())[0].targetId)).eval("document.body.textContent");
     assert.equal(current, "bob");
