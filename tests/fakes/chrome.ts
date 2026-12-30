@@ -213,7 +213,9 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
       return view(t);
     },
     async create(p: { url?: string; active?: boolean; windowId?: number }): Promise<TabView> {
-      return view(addTab(p.url ?? "about:blank", p.windowId ?? 1, p.active ?? true));
+      const windowId = p.windowId ?? 1;
+      const incognito = windowMap.get(windowId)?.incognito ?? false;
+      return view(addTab(p.url ?? "about:blank", windowId, p.active ?? true, incognito));
     },
     async update(tabId: number, p: { url?: string }): Promise<void> {
       if (p.url !== undefined) navigate(tabId, p.url);
@@ -303,6 +305,28 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     },
   };
 
+  // --- debugger (CDP subset used by per-tab private containers)
+  const debuggerCommands: { target: { tabId: number; sessionId?: string }; method: string; params?: object }[] = [];
+  const debuggerAttached = new Set<number>();
+  const debuggerOnEvent = new FakeEvent<(source: { tabId: number; sessionId?: string }, method: string, params: object) => void>();
+  const debuggerOnDetach = new FakeEvent<(source: { tabId: number; sessionId?: string }, reason: string) => void>();
+  const debuggerApi = {
+    onEvent: debuggerOnEvent,
+    onDetach: debuggerOnDetach,
+    async attach(target: { tabId?: number }, _version: string): Promise<void> {
+      if (target.tabId === undefined || debuggerAttached.has(target.tabId)) throw new Error("Debugger is already attached or target is missing.");
+      debuggerAttached.add(target.tabId);
+    },
+    async detach(target: { tabId?: number }): Promise<void> {
+      if (target.tabId !== undefined && debuggerAttached.delete(target.tabId)) debuggerOnDetach.emit({ tabId: target.tabId }, "canceled_by_user");
+    },
+    async sendCommand(target: { tabId?: number; sessionId?: string }, method: string, params?: object): Promise<unknown> {
+      if (target.tabId === undefined || !debuggerAttached.has(target.tabId)) throw new Error("Debugger is not attached.");
+      debuggerCommands.push({ target: { tabId: target.tabId, ...(target.sessionId ? { sessionId: target.sessionId } : {}) }, method, ...(params ? { params } : {}) });
+      return {};
+    },
+  };
+
   // --- webRequest, storage, alarms, action
   const webRequest = {
     onCompleted: new FakeEvent<(d: { tabId: number; url: string; statusCode: number; type: string }) => void>(),
@@ -331,7 +355,7 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     },
   };
 
-  const api = { cookies, tabs, windows, extension, runtime, webRequest, storage, alarms, action };
+  const api = { cookies, tabs, windows, extension, runtime, webRequest, storage, alarms, action, debugger: debuggerApi };
   return {
     chrome: api as unknown as typeof chrome,
     api,
@@ -342,6 +366,10 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     removedTabs,
     sentToTabs,
     sentRuntimeMessages,
+    debuggerCommands,
+    debuggerAttached,
+    debuggerOnEvent,
+    debuggerOnDetach,
     badge,
     alarmMap,
     tabMap,
