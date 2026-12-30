@@ -14,6 +14,7 @@ export type Request =
   | { type: "prefs:update"; patch: Partial<Prefs> }
   | { type: "private:open"; accountId: string }
   | { type: "private:hello" }
+  | { type: "private:cookie"; raw: string }
   | { type: "backup:export"; passphrase: string }
   | { type: "backup:import"; passphrase: string; data: string }
   | { type: "private:report"; accountId: string | null }
