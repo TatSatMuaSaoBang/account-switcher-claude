@@ -92,7 +92,7 @@ export function createQuickDock(root: ShadowRoot, doc: Document, send: Send) {
     const data = await chrome.storage.local.get([noteKey(), LAST_PROMPT_KEY, SNIPPETS_KEY]);
     const note = data[noteKey()];
     const area = host.querySelector<HTMLTextAreaElement>("[data-note]");
-    if (area && typeof note === "string") area.value = note;
+    if (area) area.value = typeof note === "string" ? note : "";
     if (isPrompt(data[LAST_PROMPT_KEY])) lastPrompt = data[LAST_PROMPT_KEY];
     if (Array.isArray(data[SNIPPETS_KEY])) {
       snippets = data[SNIPPETS_KEY].filter((x): x is PromptSnippet =>
