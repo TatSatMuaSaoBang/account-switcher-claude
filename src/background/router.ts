@@ -18,15 +18,16 @@ export interface RouterDeps {
   broadcast(): Promise<void>;
   openPrivate?(accountId: string): Promise<void>;
   privateIdle?(): Promise<void>;
-  privateTracked?(): Promise<boolean>;
-  privateReport?(tabId: number, accountId: string | null): Promise<"signedOut" | null>;
+  privateTracked?(tabId: number): Promise<boolean>;
+  privateAccountIds?(): Promise<string[]>;
+  privateAccountForTab?(tabId: number): Promise<string | null>;
+  privatePageCookie?(tabId: number, raw: string): Promise<void>;
+  privateReport?(tabId: number, accountId: string | null): Promise<"signedOut" | "mismatch" | null>;
   setError?(message: string): void;
-  privateAccount?(): Promise<string | null>;
   lastSwitch(): UiState["lastSwitch"];
   lastError(): string | null;
 }
 
-/** Every Request type, checked against the union so the two can't drift apart. */
 const REQUEST_TYPES: Record<Request["type"], true> = {
   getState: true,
   switch: true,
@@ -40,6 +41,7 @@ const REQUEST_TYPES: Record<Request["type"], true> = {
   "prefs:update": true,
   "private:open": true,
   "private:hello": true,
+  "private:cookie": true,
   "backup:export": true,
   "backup:import": true,
   "private:report": true,
@@ -47,7 +49,6 @@ const REQUEST_TYPES: Record<Request["type"], true> = {
   "rescue:openAs": true,
 };
 
-/** Requests a claude.ai page (content script) may send; everything else is for the popup only. */
 const PAGE_REQUESTS: ReadonlySet<Request["type"]> = new Set<Request["type"]>([
   "getState",
   "rescue:get",
@@ -55,16 +56,15 @@ const PAGE_REQUESTS: ReadonlySet<Request["type"]> = new Set<Request["type"]>([
   "addAccount:start",
   "rescue:openAs",
   "private:hello",
+  "private:cookie",
   "private:report",
 ]);
 
-/** Who sent a request: the subset of chrome.runtime.MessageSender the router looks at. */
 export interface Sender {
   tab?: { id?: number; incognito?: boolean };
   url?: string;
 }
 
-/** Content scripts run in claude.ai tabs; the popup is an extension page, even when opened in a tab. */
 function fromPage(sender: Sender): boolean {
   return sender.tab !== undefined && !(sender.url ?? "").startsWith(chrome.runtime.getURL(""));
 }
@@ -84,9 +84,8 @@ export async function buildUiState(deps: RouterDeps): Promise<UiState> {
     const snap = all[a.id];
     if (snap) usage[a.id] = snap;
   }
-  const privateId = await deps.privateAccount?.();
   return {
-    ...(privateId ? { privateId } : {}),
+    ...(await deps.privateAccountIds?.()).length ? { privateIds: await deps.privateAccountIds?.() } : {},
     accounts,
     activeId: s.activeId,
     prefs: s.prefs,
@@ -99,15 +98,11 @@ export async function buildUiState(deps: RouterDeps): Promise<UiState> {
 }
 
 export async function broadcastPush(push: Push): Promise<void> {
-  await chrome.runtime.sendMessage(push).catch(() => undefined); // no popup open → nobody listens
+  await chrome.runtime.sendMessage(push).catch(() => undefined);
   const tabs = await chrome.tabs.query({ url: CLAUDE_TAB_PATTERN });
   await Promise.allSettled(tabs.map((t) => (t.id === undefined ? Promise.resolve() : chrome.tabs.sendMessage(t.id, push))));
 }
 
-/**
- * Refreshes the active account's usage once no switch is running and no add flow holds the browser: until then
- * the browser's cookies may belong to a different account than the active one.
- */
 export async function refreshUsage(deps: Pick<RouterDeps, "switcher" | "addFlow" | "usage">, maxAgeMs: number): Promise<boolean> {
   await deps.switcher.idle();
   if (await deps.addFlow.isWaiting()) return false;
@@ -122,9 +117,8 @@ export function createRouter(deps: RouterDeps) {
     await deps.broadcast();
     return ok(null);
   };
-  /** The add flow and the Switcher queue separately: let a running switch finish verifying before the add flow touches cookies. */
   const afterSwitch = async (fn: () => Promise<void>): Promise<void> => {
-    await deps.privateIdle?.(); // opening a private window reads the normal cookies: don't change them meanwhile
+    await deps.privateIdle?.();
     await deps.switcher.idle();
     await fn();
   };
@@ -135,7 +129,6 @@ export function createRouter(deps: RouterDeps) {
   async function route(req: Request, sender: Sender): Promise<Reply> {
     switch (req.type) {
       case "getState": {
-        // Only the popup shows usage: refresh when it opens, not on every claude.ai page load.
         if (!fromPage(sender)) {
           void refreshUsage(deps, USAGE_MAX_AGE_MS)
             .then((fetched) => (fetched ? deps.broadcast() : undefined))
@@ -146,7 +139,7 @@ export function createRouter(deps: RouterDeps) {
       case "switch":
         await deps.privateIdle?.();
         await cancelPendingAdd();
-        void deps.switcher.switchTo(req.accountId); // the background owns the flow; UI follows broadcasts
+        void deps.switcher.switchTo(req.accountId);
         return ok(null);
       case "addAccount:start":
         return mutate(() => afterSwitch(() => deps.addFlow.start(req.targetAccountId ?? null)));
@@ -180,15 +173,24 @@ export function createRouter(deps: RouterDeps) {
         await deps.openPrivate?.(req.accountId);
         return ok(null);
       case "private:hello":
-        return ok(sender.tab?.incognito ? ((await deps.privateTracked?.()) ?? false) : false);
+        return ok(sender.tab?.id === undefined ? false : ((await deps.privateTracked?.(sender.tab.id)) ?? false));
+      case "private:cookie":
+        if (!sender.tab?.incognito || sender.tab.id === undefined || typeof req.raw !== "string") return fail("Only a tracked Incognito tab can update its virtual cookies");
+        await deps.privatePageCookie?.(sender.tab.id, req.raw);
+        return ok(null);
       case "private:report": {
         if (!sender.tab?.incognito || sender.tab.id === undefined) return fail("Only a private tab can report its login");
         await deps.switcher.idle();
-        if ((await deps.privateReport?.(sender.tab.id, req.accountId)) === "signedOut") {
-          deps.setError?.("That account is signed out — sign in again.");
+        const result = await deps.privateReport?.(sender.tab.id, req.accountId);
+        if (result === "signedOut") {
+          deps.setError?.("That saved account session is no longer accepted — sign in again.");
+          await deps.broadcast();
+        } else if (result === "mismatch") {
+          deps.setError?.("A private tab tried to sign into a different account. Its saved account session was restored.");
           await deps.broadcast();
         }
-        return ok((req.accountId ? (await deps.store.get(req.accountId))?.color : null) ?? null);
+        const containerAccountId = await deps.privateAccountForTab?.(sender.tab.id);
+        return ok((containerAccountId ? (await deps.store.get(containerAccountId))?.color : null) ?? null);
       }
       case "backup:export":
         return ok(await seal(await deps.store.list(), req.passphrase));
@@ -202,7 +204,6 @@ export function createRouter(deps: RouterDeps) {
         return ok(tabId === undefined ? null : (await deps.rescue.info(tabId)) ?? (await deps.rescue.remembered(sender.url ?? "")));
       }
       case "rescue:openAs":
-        // Only the resource the sender's page shows. Not the tracked miss: that is lost when the service worker restarts.
         if (parseResourceUrl(sender.url ?? "")?.key !== req.resourceKey) return fail("Nothing to open on this tab");
         await deps.privateIdle?.();
         await cancelPendingAdd();
@@ -211,14 +212,14 @@ export function createRouter(deps: RouterDeps) {
         );
         return ok(null);
       default:
-        return fail(`Unknown request ${(req as { type: string }).type}`);
+        return fail(\`Unknown request \${(req as { type: string }).type}\`);
     }
   }
 
   return async function handle(req: Request, sender: Sender): Promise<Reply> {
     if (fromPage(sender) && !PAGE_REQUESTS.has(req.type)) return fail("Not available from a claude.ai page");
     try {
-      return await route(req, sender); // await, so a rejected mutation lands in the catch instead of escaping
+      return await route(req, sender);
     } catch (e) {
       return fail(e instanceof Error ? e.message : String(e));
     }
