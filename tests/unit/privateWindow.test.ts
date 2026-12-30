@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   openPrivate,
+  privateCloseAccount,
   privateAccountIds,
   privateIdle,
   privateReport,
   privateTracked,
+  rehydratePrivateTabs,
 } from "../../src/background/privateWindow";
 import { IDENTITIES, createHarness, saveAccount, type Harness } from "./harness";
 
@@ -127,6 +129,29 @@ describe("per-tab private containers", () => {
         expect.objectContaining({ name: "set-cookie" }),
       ]);
     });
+  });
+
+  it("reuses an existing debugger session when rehydrating after a worker restart", async () => {
+    await openPrivate(h.deps, A);
+    const [tab] = privateTabs();
+    const attachesBefore = h.fake.debuggerCommands.filter((command) => command.method === "Page.enable").length;
+    await rehydratePrivateTabs(h.deps);
+    expect(h.fake.debuggerAttached.has(tab!.id)).toBe(true);
+    expect(h.fake.debuggerCommands.filter((command) => command.method === "Page.enable").length).toBeGreaterThan(attachesBefore);
+    expect(await privateTracked(tab!.id)).toBe(true);
+  });
+
+  it("closes only tabs belonging to an account when that account is removed", async () => {
+    await openPrivate(h.deps, A);
+    await openPrivate(h.deps, B);
+    const [tabA, tabB] = privateTabs();
+    await privateCloseAccount(h.deps, A);
+    await privateIdle();
+    expect(await privateTracked(tabA!.id)).toBe(false);
+    expect(await privateTracked(tabB!.id)).toBe(true);
+    expect(h.fake.debuggerAttached.has(tabA!.id)).toBe(false);
+    expect(h.fake.debuggerAttached.has(tabB!.id)).toBe(true);
+    expect(await privateAccountIds()).toEqual([B]);
   });
 
   it("removes a tab's container when that tab closes", async () => {
