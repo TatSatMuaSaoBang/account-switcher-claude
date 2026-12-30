@@ -18,24 +18,24 @@ export interface Identity {
   name: string;
   orgUuid: string;
   orgName: string;
-  plan: string; // "Max 20x" | "Max 5x" | "Max" | "Pro" | "Team" | "Enterprise" | "Free"
+  plan: string;
 }
 
 export type AccountStatus = "ok" | "signedOut";
 
 export interface Account {
-  id: string; // accountUuid
+  id: string;
   email: string;
   name: string;
   label: string;
-  color: number; // index into ACCOUNT_COLORS
+  color: number;
   lastUsedAt?: number;
-  note?: string; // shown when hovering the account
-  avatar?: string; // small data: image chosen by the user
+  note?: string;
+  avatar?: string;
   plan: string;
   orgUuid: string;
   cookies: StoredCookie[];
-  savedAt: number; // ms
+  savedAt: number;
   status: AccountStatus;
 }
 
@@ -47,17 +47,17 @@ export interface Prefs {
   inPageSwitcher: boolean;
   badge: boolean;
   scene?: "aurora" | "sunset" | "ocean" | "forest";
-  nudgeAt?: number; // usage % that triggers the switch nudge; absent: 80, 0: off
+  nudgeAt?: number;
   compact?: boolean;
   recent?: boolean;
-  blur?: number; // wallpaper, px
-  dim?: number; // wallpaper, %
-  background?: string; // data: image behind the popup
+  blur?: number;
+  dim?: number;
+  background?: string;
 }
 
 export interface RememberedResource {
-  accountId: string; // the account it was last opened as
-  at: number; // ms; only the most recent ones are kept
+  accountId: string;
+  at: number;
 }
 
 export interface StoreState {
@@ -65,20 +65,20 @@ export interface StoreState {
   accounts: Record<string, Account>;
   order: string[];
   activeId: string | null;
-  resourceMap: Record<string, RememberedResource>; // resourceKey -> where it was last opened
+  resourceMap: Record<string, RememberedResource>;
   prefs: Prefs;
 }
 
 export interface UsageLimit {
-  kind: string; // "session" | "weekly_all" | "weekly_scoped" | other
-  label: string; // "5h" | "week" | model name e.g. "Fable"
-  percent: number; // 0..100
-  resetsAt: string | null; // ISO date
+  kind: string;
+  label: string;
+  percent: number;
+  resetsAt: string | null;
 }
 
 export interface UsageSnapshot {
   limits: UsageLimit[];
-  fetchedAt: number; // ms
+  fetchedAt: number;
 }
 
 export type AddPhase = "idle" | "waitingLogin" | "saved" | "mismatch" | "error";
@@ -93,7 +93,7 @@ export interface AddFlowPublic {
 }
 
 export interface UiState {
-  accounts: PublicAccount[]; // in display order
+  accounts: PublicAccount[];
   activeId: string | null;
   prefs: Prefs;
   switchingTo: string | null;
@@ -101,7 +101,7 @@ export interface UiState {
   add: AddFlowPublic;
   usage: Record<string, UsageSnapshot>;
   error: string | null;
-  privateId?: string; // account loaded in the private jar
+  privateIds?: string[];
 }
 
 export type ResourceKind = "artifact" | "chat" | "project" | "codeArtifact";
@@ -110,9 +110,9 @@ export interface RescueInfo {
   resourceKey: string;
   kind: ResourceKind;
   currentAccountId: string | null;
-  candidates: PublicAccount[]; // other accounts, remembered one first
+  candidates: PublicAccount[];
   rememberedAccountId: string | null;
-  before?: boolean; // offered from memory, before anything failed
+  before?: boolean;
 }
 
 export const ACCOUNT_COLORS = ["#c96442", "#7d8b4e", "#5b7aa6", "#8e5a8a", "#b0893e", "#4f8f87"] as const;
