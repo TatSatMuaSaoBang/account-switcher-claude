@@ -3,6 +3,7 @@ import type { Prefs, UiState } from "../shared/types";
 import { ACCOUNT_COLORS } from "../shared/types";
 import { shrink } from "./image";
 import { render, type ViewState } from "./view";
+import { filterAccounts } from "../background/sortAccounts";
 
 export type Send = (req: Request) => Promise<unknown>;
 
@@ -15,6 +16,7 @@ export function applyPrefs(doc: Document, s: UiState): void {
   html.setAttribute("data-scene", s.prefs.scene ?? "aurora");
   html.toggleAttribute("data-bg", !!bg);
   html.toggleAttribute("data-compact", !!s.prefs.compact);
+  html.toggleAttribute("data-privacy", !!s.prefs.privacyMode);
   html.style.setProperty("--wall", bg ? `url("${bg}")` : "none");
   html.style.setProperty("--blur", `${s.prefs.blur ?? 0}px`);
   html.style.setProperty("--dim", String((s.prefs.dim ?? 0) / 100));
@@ -27,7 +29,7 @@ const isEditable = (t: EventTarget | null): boolean =>
 export function mount(root: HTMLElement, send: Send, initial: UiState, now: () => number = Date.now) {
   let state = initial;
   let failure: string | null = null; // the last request the background answered with an error
-  const view: ViewState = { screen: "list", confirmRemoveId: null };
+  const view: ViewState = { screen: "list", confirmRemoveId: null, sortMode: "manual", chip: "all", query: "" };
   const doc = root.ownerDocument;
 
   let lastHtml: string | null = null;
@@ -47,9 +49,11 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
   let query = "";
   const applyFilter = () => {
     const find = root.querySelector<HTMLInputElement>("#find");
-    if (!find) return;
-    find.value = query;
-    for (const card of root.querySelectorAll<HTMLElement>(".card")) card.hidden = !(card.textContent ?? "").toLowerCase().includes(query.toLowerCase());
+    if (find && find.value !== query) find.value = query;
+    const matches = new Set(filterAccounts(state.accounts, state.activity ?? {}, { chip: view.chip, query }, Date.now()).map((a) => a.id));
+    for (const card of root.querySelectorAll<HTMLElement>(".card[data-account-id]")) {
+      card.hidden = !matches.has(card.dataset.accountId ?? "");
+    }
   };
 
   const draw = () => {
@@ -100,6 +104,7 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
     const t = e.target as HTMLInputElement;
     if (t.id !== "find") return;
     query = t.value;
+    view.query = query;
     applyFilter();
   });
 
@@ -143,6 +148,15 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
       case "private":
         fire({ type: "private:open", accountId: id });
         break;
+      case "chip":
+        view.chip = el.dataset.chip as ViewState["chip"];
+        draw();
+        break;
+      case "pin": {
+        const pinned = state.activity?.[id]?.pinned ?? false;
+        fire({ type: "usage:setMeta", accountId: id, patch: { pinned: !pinned } });
+        break;
+      }
       case "noavatar":
         fire({ type: "account:update", accountId: id, patch: { avatar: null } });
         break;
@@ -213,12 +227,32 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
         }
         break;
       case "export":
-        send({ type: "backup:export", passphrase: passphrase() }).then((data) => {
+      case "exportFull":
+        send({ type: "backup:exportFull", passphrase: passphrase() }).then((data) => {
+          const url = URL.createObjectURL(new Blob([data as string], { type: "application/json" }));
           const a = doc.createElement("a");
-          a.href = URL.createObjectURL(new Blob([data as string]));
-          a.download = "claude-accounts.backup";
+          a.href = url;
+          a.download = "claude-account-switcher-full-backup.json";
           a.click();
+          URL.revokeObjectURL(url);
         }, showError);
+        break;
+      case "exportCsv":
+        fire({ type: "backup:exportCsv" });
+        break;
+      case "updateCheck":
+        fire({ type: "update:check" });
+        break;
+      case "rollback":
+        void run({ type: "update:restorePreUpdate" }).then(async (ok) => {
+          if (!ok) {
+            failure = "No pre-update snapshot was found.";
+            draw();
+          } else {
+            failure = "Pre-update data restored. Reopen the popup to refresh the restored state.";
+            draw();
+          }
+        });
         break;
       case "pref": {
         const pref = el.dataset.pref as "theme" | "style" | "scene" | "nudgeAt";
@@ -226,7 +260,7 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
         break;
       }
       case "toggle": {
-        const pref = el.dataset.pref as "inPageSwitcher" | "badge" | "compact" | "recent";
+        const pref = el.dataset.pref as "inPageSwitcher" | "badge" | "compact" | "recent" | "privacyMode";
         fire({ type: "prefs:update", patch: { [pref]: !state.prefs[pref] } });
         break;
       }
@@ -238,7 +272,11 @@ export function mount(root: HTMLElement, send: Send, initial: UiState, now: () =
     const file = el.files?.[0];
     const kind = el.dataset.action;
     if (kind === "blur" || kind === "dim") fire({ type: "prefs:update", patch: { [kind]: Number(el.value) } });
-    if (file && kind === "import") void file.text().then((data) => run({ type: "backup:import", passphrase: passphrase(), data }));
+    if (file && (kind === "import" || kind === "importFull")) void file.text().then((data) => run({ type: "backup:importFull", passphrase: passphrase(), data }));
+    if (el.id === "sort") {
+      view.sortMode = el.value as ViewState["sortMode"];
+      draw();
+    }
     if (file && (kind === "avatar" || kind === "background")) {
       const id = el.dataset.id ?? "";
       shrink(file, kind === "avatar").then(
