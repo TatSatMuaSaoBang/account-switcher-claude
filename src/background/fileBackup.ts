@@ -71,13 +71,14 @@ export async function createFullBackup(
     schemaVersion: FULL_BACKUP_SCHEMA,
     encrypted: await sealValue(payload, passphrase),
   };
-  await area.set({ [LAST_BACKUP_KEY]: now, [LAST_BACKUP_ACCOUNT_IDS_KEY]: Object.keys(stored.accounts) });
   await store.updatePrefs({ lastBackupAt: now });
+  await area.set({ [LAST_BACKUP_KEY]: now, [LAST_BACKUP_ACCOUNT_IDS_KEY]: Object.keys(stored.accounts) });
   return JSON.stringify(file, null, 2);
 }
 
 function validatePayload(value: unknown): FullBackupPayload {
   if (!isObject(value) || value.app !== "account-switcher-claude" || value.schemaVersion !== FULL_BACKUP_SCHEMA ||
+      typeof value.exportedAt !== "number" || !Number.isFinite(value.exportedAt) ||
       !isObject(value.store) || value.store.version !== 1 || !isObject(value.store.accounts) ||
       !isObject(value.usage) || !isObject(value.notes) || !isObject(value.prompts)) {
     throw new Error("This backup has an unsupported or invalid structure.");
@@ -120,10 +121,9 @@ export async function restoreFullBackup(
     set["cas:prompt:snippets"] = [...new Map(merged.map((item) => [item.id, item])).values()].slice(-30);
   }
   if (Object.keys(set).length) await area.set(set);
-  const backedUpAt = Date.now();
-  const mergedStore = await store.load();
-  await area.set({ [LAST_BACKUP_KEY]: backedUpAt, [LAST_BACKUP_ACCOUNT_IDS_KEY]: Object.keys(mergedStore.accounts) });
+  const backedUpAt = payload.exportedAt;
   await store.updatePrefs({ lastBackupAt: backedUpAt });
+  await area.set({ [LAST_BACKUP_KEY]: backedUpAt, [LAST_BACKUP_ACCOUNT_IDS_KEY]: Object.keys(payload.store.accounts) });
   return { accountsMerged, notesRestored };
 }
 
