@@ -15,10 +15,10 @@ describe("build", () => {
     const out = buildInto();
     const m = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
     expect(m.manifest_version).toBe(3);
-    expect(m.host_permissions).toEqual(["https://claude.ai/*"]);
+    expect(m.host_permissions).toEqual(["https://claude.ai/*", "https://api.github.com/*"]);
     expect(m.content_scripts[0].matches).toEqual(["https://claude.ai/*"]);
     expect([...m.permissions].sort()).toEqual(
-      ["alarms", "cookies", "storage", "webRequest"].sort(),
+      ["alarms", "cookies", "downloads", "storage", "webRequest"].sort(),
     );
     expect(m.commands._execute_action.suggested_key.default).toBe("Alt+Shift+A");
     // Chrome Web Store: a third-party name must not read as official.
@@ -38,7 +38,7 @@ describe("build", () => {
   it("e2e build points at the local fake origin", () => {
     const out = buildInto("--origin=http://localhost:4319", "--shadow=open");
     const m = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
-    expect(m.host_permissions).toEqual(["http://localhost/*"]);
+    expect(m.host_permissions).toEqual(["http://localhost/*", "https://api.github.com/*"]);
     expect(m.content_scripts[0].matches).toEqual(["http://localhost/*"]);
     expect(readFileSync(join(out, "background.js"), "utf8")).toContain("http://localhost:4319");
     expect(readFileSync(join(out, "content.js"), "utf8")).toContain(`"open"`); // Playwright only sees into open shadow roots
