@@ -147,7 +147,7 @@ function renderManage(s: UiState, v: ViewState): string {
     <hr class="divider"><p class="muted note">Encrypted full backup · last backup: ${esc(backupAt)}</p>
     <div class="backup-actions"><input class="input slim" type="password" id="pass" placeholder="Backup passphrase (8+ chars)" aria-label="Backup passphrase"><button class="btn ghost" data-action="exportFull">Export full</button><label class="btn ghost filebtn">Import full<input type="file" data-action="importFull" accept=".json,.backup,application/json"></label></div>
     <div class="backup-actions"><button class="btn ghost" data-action="exportCsv">Export CSV</button><button class="btn ghost" data-action="updateCheck">Check updates</button>${s.preUpdateBackupAvailable ? '<button class="btn ghost danger" data-action="rollback">Restore pre-update snapshot</button>' : ""}</div>
-    <p class="muted note">Backup files contain account session cookies. Keep the encrypted file private and remember your passphrase; it is not stored by the extension. Saved sessions inside this Chrome profile remain unencrypted.</p>
+    <p class="muted note">Backup files contain account session cookies. Keep the encrypted file private and remember your passphrase; it is not stored by the extension. Saved sessions are stored unencrypted in this Chrome profile.</p>
     <p class="muted note">Window closes while choosing a picture? <a href="popup.html#manage" target="_blank">Open settings in a tab</a></p>
   </div>`;
 }
