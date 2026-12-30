@@ -221,7 +221,7 @@ function buildPreScript(accountId: string, cookies: StoredCookie[]): string {
     "    if (NativeSharedWorker) window.SharedWorker = class extends NativeSharedWorker { constructor(url, options={}) { const opts=typeof options==='string'?{name:options}:{...options}; opts.name=PREFIX+String(opts.name??''); super(url,opts); } };",
     "  } catch {}",
     "  try { const locks=navigator.locks; if(locks){ const request=locks.request.bind(locks); Object.defineProperty(locks,'request',{configurable:true,value:(name,...args)=>request(PREFIX+String(name),...args)}); } } catch {}",
-    "  const cookieDomainMatches = (cookie) => { const host=location.hostname.toLowerCase(), domain=String(cookie.domain||host).replace(/^\\./,'').toLowerCase(); return cookie.hostOnly ? host===domain : host===domain || host.endsWith('.'+domain); };",
+    "  const cookieDomainMatches = (cookie) => { const host=location.hostname.toLowerCase(), rawDomain=String(cookie.domain||host), domain=(rawDomain.startsWith('.')?rawDomain.slice(1):rawDomain).toLowerCase(); return cookie.hostOnly ? host===domain : host===domain || host.endsWith('.'+domain); };",
     "  const cookiePathMatches = (cookie) => { const path=String(cookie.path||'/'), current=location.pathname||'/'; return current===path || current.startsWith(path.endsWith('/')?path:path+'/'); };",
     "  const visibleCookies = () => [...virtualCookies.values()].filter(c=>cookieDomainMatches(c)&&cookiePathMatches(c)&&(!c.secure||location.protocol==='https:')&&(!c.expirationDate||c.expirationDate*1000>Date.now())).sort((a,b)=>b.path.length-a.path.length);",
     "  try {",
@@ -231,7 +231,7 @@ function buildPreScript(accountId: string, cookies: StoredCookie[]): string {
     "      set:(raw)=>{",
     "        const text=String(raw); const pieces=text.split(';'); const first=(pieces.shift()||'').trim(); const eq=first.indexOf('='); if(eq<=0) return;",
     "        const name=first.slice(0,eq).trim(); const value=first.slice(eq+1).trim(); if(!name||HTTP_ONLY_NAMES.has(name)) return;",
-    "        const attrs=pieces.map(x=>x.trim()); const parsed={name,value,domain:location.hostname,hostOnly:true,path:(location.pathname||'/').slice(0,(location.pathname||'/').lastIndexOf('/')+1)||'/',secure:false,httpOnly:false,sameSite:'unspecified'};",
+    "        const attrs=pieces.map(x=>x.trim()); const currentPath=location.pathname||'/'; const lastSlash=currentPath.lastIndexOf('/'); const defaultPath=lastSlash<=0?'/':currentPath.slice(0,lastSlash); const parsed={name,value,domain:location.hostname,hostOnly:true,path:defaultPath,secure:false,httpOnly:false,sameSite:'unspecified'};",
     "        let expires; let maxAge;",
     "        for(const attr of attrs){ const i=attr.indexOf('='); const key=(i<0?attr:attr.slice(0,i)).trim().toLowerCase(); const val=i<0?'':attr.slice(i+1).trim(); if(key==='domain'&&val){ const d=val.replace(/^\\./,'').toLowerCase(); if(!(location.hostname===d||location.hostname.endsWith('.'+d))) return; parsed.domain='.'+d; parsed.hostOnly=false; } else if(key==='path'&&val.startsWith('/')) parsed.path=val; else if(key==='secure') parsed.secure=true; else if(key==='max-age'&&val) maxAge=Number(val); else if(key==='expires'&&val) expires=Date.parse(val)/1000; else if(key==='samesite') parsed.sameSite=val.toLowerCase(); }",
     "        if(maxAge!==undefined) expires=Date.now()/1000+maxAge;",
@@ -475,6 +475,8 @@ class PrivateTabManager {
       if (!tab?.url) return;
       const parsed = parseSetCookie(raw, tab.url, this.deps.now());
       if (!parsed) return;
+      // JavaScript document.cookie cannot create or overwrite HttpOnly cookies.
+      parsed.cookie.httpOnly = false;
       container.cookies = applyCookie(container.cookies, parsed);
       await this.persist();
       await this.syncPageCookies({ tabId }, container);
