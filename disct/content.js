@@ -149,6 +149,19 @@ img.avatar { object-fit: cover; }
 .btn.primary { background: var(--cas-claude); border-color: transparent; color: #fff; }
 .btn[disabled] { opacity: .5; cursor: default; }
 .close { border: 0; background: transparent; color: var(--cas-muted); cursor: pointer; font: inherit; font-size: 16px; }
+.cas-switch:not(.cas-quick-dock) { width: 46px; touch-action: none; user-select: none; }
+.cas-switch .pill:not(:disabled) { position: relative; width: 46px; height: 46px; padding: 0; justify-content: center; border-radius: 50%;
+  box-shadow: 0 6px 18px rgba(0,0,0,.3); cursor: grab; }
+.cas-switch .pill:active { cursor: grabbing; }
+.cas-switch .pill .avatar { width: 36px; height: 36px; font-size: 15px; pointer-events: none; }
+.pill[data-done] { outline: 3px solid var(--cas-claude); outline-offset: 2px; }
+.pill[data-done]::after { content: ""; position: absolute; top: 0; right: 0; width: 11px; height: 11px; border-radius: 50%; background: var(--cas-claude); border: 2px solid var(--cas-surface); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.cas-switch[data-open] .menu, .done { position: absolute; top: auto; bottom: 54px; left: 0; right: auto; }
+.cas-switch[data-open^="down"] .menu, .cas-switch[data-open^="down"] .done { top: 54px; bottom: auto; }
+.cas-switch[data-open$="left"] .menu, .cas-switch[data-open$="left"] .done { left: auto; right: 0; }
+.done { display: flex; align-items: center; gap: 8px; width: max-content; padding: 8px 10px; border-radius: 12px; background: var(--cas-bg);
+  border: 0.5px solid var(--cas-border); box-shadow: 0 12px 32px rgba(0,0,0,.25); font-size: 12px; }
 .spinner { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--cas-border); border-top-color: var(--cas-claude); animation: cas-spin .8s linear infinite; }
 @keyframes cas-spin { to { transform: rotate(360deg); } }
 .err { color: var(--cas-err); }
@@ -311,7 +324,9 @@ img.avatar { object-fit: cover; }
   }
 
   // src/content/switcherUi.ts
-  function createSwitcher(root, doc, send) {
+  var SIZE = 46;
+  function createSwitcher(root, doc, send, options = {}) {
+    const { extras, elsewhere, incognito } = options;
     const win = doc.defaultView;
     const wrap = doc.createElement("div");
     wrap.className = "cas-switch";
@@ -321,13 +336,26 @@ img.avatar { object-fit: cover; }
     let open = false;
     let error = null;
     let unavailable = null;
+    let bubble = { pos: null, hidden: false, done: null };
+    let drag = null;
+    let dragged = false;
+    const place = (left, top) => {
+      const maxLeft = Math.max(0, win.innerWidth - SIZE), maxTop = Math.max(0, win.innerHeight - SIZE);
+      const x = Math.min(maxLeft, Math.max(0, left)), y = Math.min(maxTop, Math.max(0, top));
+      wrap.style.left = `${x}px`;
+      wrap.style.top = `${y}px`;
+      const down = y < win.innerHeight / 2;
+      wrap.dataset.open = `${down ? "down" : "up"} ${x < win.innerWidth / 2 ? "right" : "left"}`;
+      const menu = wrap.querySelector(".menu");
+      if (menu) menu.style.maxHeight = `${Math.max(160, (down ? win.innerHeight - y - SIZE : y) - 14)}px`;
+    };
     const reposition = () => {
+      if (drag?.moved) return;
+      if (bubble.pos) return place(bubble.pos.x * (win.innerWidth - SIZE), bubble.pos.y * (win.innerHeight - SIZE));
+      if (elsewhere) return place(win.innerWidth - SIZE - 20, win.innerHeight - SIZE - 90);
       const p = placement(findAnchor(doc), { width: win.innerWidth, height: win.innerHeight });
       wrap.dataset.placement = p.mode;
-      wrap.style.left = `${p.left}px`;
-      wrap.style.top = `${p.top}px`;
-      const menu = wrap.querySelector(".menu");
-      if (menu) menu.style.maxHeight = `${Math.max(160, p.top - 14)}px`;
+      place(p.left, p.top);
     };
     const draw = () => {
       if (unavailable) {
@@ -336,21 +364,30 @@ img.avatar { object-fit: cover; }
         reposition();
         return;
       }
-      if (!state || !state.prefs.inPageSwitcher || state.accounts.length === 0) {
+      const chatWindow = win.toolbar?.visible === false;
+      if (chatWindow || bubble.hidden || !state || !state.prefs.inPageSwitcher || state.accounts.length === 0) {
         wrap.hidden = true;
         return;
       }
       wrap.hidden = false;
       const s = state;
-      const active = s.accounts.find((a) => a.id === s.activeId);
-      const items = s.accounts.map((a, i) => {
-        const { sub, right } = accountRowParts(a, i, s);
+      const active = s.accounts.find((a) => a.id === (incognito ? s.privateId : s.activeId));
+      const items = (incognito ? [] : s.accounts).map((a, i) => {
+        const parts = accountRowParts(a, i, s);
+        const { sub } = parts;
+        const right = elsewhere && a.id !== s.activeId ? "<span></span>" : parts.right;
         const action = a.status === "signedOut" ? "signin" : "switch";
         return `<button class="item" role="menuitem" data-action="${action}" data-id="${esc(a.id)}">${avatarHtml(a.label, a.color, a.avatar)}<span><span class="label">${esc(a.label)}</span>${sub}${a.note ? `<span class="memo">${esc(a.note)}</span>` : ""}</span>${right}</button>`;
       }).join("");
       const failure = error ? `<div class="hint err" role="alert">${esc(error)}</div>` : "";
       const scrolled = wrap.querySelector(".items")?.scrollTop ?? 0;
-      wrap.innerHTML = `<button class="pill" data-action="toggle" aria-haspopup="menu" aria-expanded="${open}">${active ? avatarHtml(active.label, active.color, active.avatar) : ""}<span>${esc(active?.label ?? "Accounts")}</span><span aria-hidden="true">\u25BE</span></button><div class="menu" role="menu"${open ? "" : " hidden"}><div class="items">${items}</div>${failure}<div class="sep"></div><button class="item" data-action="add"><span></span><span>+ Add another account</span><span></span></button><div class="hint">\u23251\u20139 switch \xB7 \u2325\u21E7A popup</div></div>`;
+      const done = bubble.done;
+      const name = active?.label ?? "Accounts";
+      const alert = done && !open ? `<div class="done" role="status"><span>Claude has finished${done.private ? " in Incognito" : ""}</span><button class="btn primary" data-action="chat-done">Open chat</button><button class="close" data-action="seen" aria-label="Dismiss">\xD7</button></div>` : "";
+      const chat = extras ? `<button class="item" role="menuitem" data-action="chat"><span></span><span>Chat with Claude</span><span></span></button>` : "";
+      const add = incognito ? "" : `<button class="item" role="menuitem" data-action="add"><span></span><span>+ Add another account</span><span></span></button>`;
+      const hint = elsewhere ? "Drag to move \xB7 Alt+Shift+B to hide" : "\u23251\u20139 switch \xB7 \u2325\u21E7A popup";
+      wrap.innerHTML = `<button class="pill" data-action="toggle" aria-haspopup="menu" aria-expanded="${open}"${done ? " data-done" : ""}>${active ? avatarHtml(active.label, active.color, active.avatar) : avatarHtml("Claude", 0)}<span class="sr">${esc(name)}</span></button>${alert}<div class="menu" role="menu"${open ? "" : " hidden"}><div class="items">${items}</div>${failure}<div class="sep"></div>${chat}${add}<div class="hint">${hint}</div></div>`;
       reposition();
       const list = wrap.querySelector(".items");
       if (list) list.scrollTop = scrolled;
@@ -370,6 +407,10 @@ img.avatar { object-fit: cover; }
     wrap.addEventListener("click", (e) => {
       const el = e.target.closest("[data-action]");
       if (!el) return;
+      if (dragged) {
+        dragged = false;
+        return;
+      }
       const id = el.dataset.id ?? "";
       switch (el.dataset.action) {
         case "toggle":
@@ -385,12 +426,48 @@ img.avatar { object-fit: cover; }
           close();
           run({ type: "addAccount:start", targetAccountId: id });
           break;
+        case "chat":
+          close();
+          extras?.onChat(false);
+          break;
+        case "chat-done":
+          extras?.onChat(true);
+          break;
+        case "seen":
+          extras?.onSeen();
+          break;
         case "add":
           close();
           run({ type: "addAccount:start" });
           break;
       }
     });
+    wrap.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !e.target.closest(".pill")) return;
+      dragged = false;
+      drag = { dx: e.clientX - parseFloat(wrap.style.left || "0"), dy: e.clientY - parseFloat(wrap.style.top || "0"), x: e.clientX, y: e.clientY, moved: false };
+    });
+    const onMove = (e) => {
+      if (!drag) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+      drag.moved = true;
+      if (open) close();
+      e.preventDefault();
+      place(e.clientX - drag.dx, e.clientY - drag.dy);
+    };
+    const onUp = () => {
+      if (drag?.moved) {
+        dragged = true;
+        setTimeout(() => dragged = false, 0);
+        const free = (n) => Math.max(1, n - SIZE);
+        bubble = { ...bubble, pos: { x: parseFloat(wrap.style.left) / free(win.innerWidth), y: parseFloat(wrap.style.top) / free(win.innerHeight) } };
+        extras?.onMove(bubble.pos);
+      }
+      drag = null;
+    };
+    win.addEventListener("pointermove", onMove, true);
+    win.addEventListener("pointerup", onUp, true);
+    win.addEventListener("pointercancel", onUp, true);
     const onDocClick = (e) => {
       if (open && !e.composedPath().includes(wrap)) close();
     };
@@ -401,6 +478,7 @@ img.avatar { object-fit: cover; }
     doc.addEventListener("keydown", onEsc, true);
     let timer;
     const observer = new win.MutationObserver(() => {
+      if (elsewhere) return;
       clearTimeout(timer);
       timer = setTimeout(reposition, 300);
     });
@@ -418,7 +496,14 @@ img.avatar { object-fit: cover; }
         draw();
       },
       reposition,
+      setBubble(next) {
+        bubble = next;
+        if (!drag) draw();
+      },
       destroy() {
+        win.removeEventListener("pointermove", onMove, true);
+        win.removeEventListener("pointerup", onUp, true);
+        win.removeEventListener("pointercancel", onUp, true);
         observer.disconnect();
         clearTimeout(timer);
         doc.removeEventListener("click", onDocClick, true);
@@ -430,7 +515,29 @@ img.avatar { object-fit: cover; }
     };
   }
 
+  // src/content/bubbleClient.ts
+  var ask = (msg) => chrome.runtime.sendMessage(msg);
+  var quiet = (msg) => void ask(msg).catch(() => void 0);
+  var bubbleExtras = {
+    onMove: (pos) => quiet({ cas: "bubble:move", pos }),
+    onSeen: () => quiet({ cas: "bubble:seen" }),
+    onChat: (finished) => quiet({ cas: "bubble:chat", finished }),
+    connect(view, refresh) {
+      chrome.runtime.onMessage.addListener((msg) => {
+        const push = msg;
+        if (push?.cas === "bubble:view") view.setBubble(push.view);
+        else if (push?.cas === "bubble:refresh") refresh?.();
+        return false;
+      });
+      void ask({ cas: "bubble:get" }).then((v) => v && view.setBubble(v)).catch(() => void 0);
+    }
+  };
+
   // src/content/quickDock.ts
+  var dockStore = {
+    get: async (keys) => await ask({ cas: "dock:get", keys }) ?? {},
+    set: (items) => ask({ cas: "dock:set", items })
+  };
   var LAST_PROMPT_KEY = "cas:prompt:last";
   var SNIPPETS_KEY = "cas:prompt:snippets";
   var UNIVERSAL_NOTE_KEY = "cas:note:universal";
@@ -507,7 +614,7 @@ img.avatar { object-fit: cover; }
     const noteKey = () => noteMode === "universal" ? UNIVERSAL_NOTE_KEY : noteAccountId ? `cas:note:account:${noteAccountId}` : UNIVERSAL_NOTE_KEY;
     const loadLocal = async () => {
       const key = noteKey();
-      const data = await chrome.storage.local.get([key, LAST_PROMPT_KEY, SNIPPETS_KEY]);
+      const data = await dockStore.get([key, LAST_PROMPT_KEY, SNIPPETS_KEY]);
       if (isPrompt(data[LAST_PROMPT_KEY])) lastPrompt = data[LAST_PROMPT_KEY];
       if (Array.isArray(data[SNIPPETS_KEY])) {
         snippets = data[SNIPPETS_KEY].filter(
@@ -608,18 +715,18 @@ img.avatar { object-fit: cover; }
         if (draft) {
           const snippet = { id: crypto.randomUUID(), text: draft.slice(0, 2e4), createdAt: Date.now() };
           snippets = [...snippets, snippet].slice(-30);
-          void chrome.storage.local.set({ [SNIPPETS_KEY]: snippets }).then(render);
+          void dockStore.set({ [SNIPPETS_KEY]: snippets }).then(render);
         }
       } else if (target.hasAttribute("data-save-current") && lastPrompt?.text) {
         const snippet = { id: crypto.randomUUID(), text: lastPrompt.text.slice(0, 2e4), createdAt: Date.now() };
         snippets = [...snippets, snippet].slice(-30);
-        void chrome.storage.local.set({ [SNIPPETS_KEY]: snippets }).then(render);
+        void dockStore.set({ [SNIPPETS_KEY]: snippets }).then(render);
       } else if (target.dataset.insertSnippet) {
         const snippet = snippets.find((x) => x.id === target.dataset.insertSnippet);
         if (snippet) applyPrompt(doc, snippet.text);
       } else if (target.dataset.deleteSnippet) {
         snippets = snippets.filter((x) => x.id !== target.dataset.deleteSnippet);
-        void chrome.storage.local.set({ [SNIPPETS_KEY]: snippets }).then(render);
+        void dockStore.set({ [SNIPPETS_KEY]: snippets }).then(render);
       }
     });
     host.addEventListener("input", (event) => {
@@ -628,7 +735,7 @@ img.avatar { object-fit: cover; }
       clearTimeout(noteTimer);
       const key = noteKey();
       const value = target.value.slice(0, 2e4);
-      noteTimer = setTimeout(() => void chrome.storage.local.set({ [key]: value }), 250);
+      noteTimer = setTimeout(() => void dockStore.set({ [key]: value }), 250);
     });
     const capturePrompt = (event) => {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.composedPath().includes(host)) return;
@@ -640,7 +747,7 @@ img.avatar { object-fit: cover; }
         doc.defaultView?.sessionStorage.setItem("__cas_prompt_last", JSON.stringify(value));
       } catch {
       }
-      void chrome.storage.local.set({ [LAST_PROMPT_KEY]: value }).then(() => {
+      void dockStore.set({ [LAST_PROMPT_KEY]: value }).then(() => {
         if (opened && tab === "prompts") render();
       });
     };
@@ -692,7 +799,8 @@ img.avatar { object-fit: cover; }
     let state = pendingState ?? fetched;
     doc.getElementById(HOST_ID)?.remove();
     const root = ensureHost(doc);
-    const switcher = createSwitcher(root, doc, send);
+    const switcher = createSwitcher(root, doc, send, { extras: deps.extras });
+    deps.extras?.connect(switcher);
     const dock = createQuickDock(root, doc, send);
     const banner = createBanner(root, doc, send);
     const nudge = createNudge(root, doc, send);
@@ -840,6 +948,7 @@ img.avatar { object-fit: cover; }
   else void boot({
     doc: document,
     win: window,
+    extras: bubbleExtras,
     send: (req) => sendToBackground(req),
     onMessage: (cb) => chrome.runtime.onMessage.addListener((msg) => {
       cb(msg);

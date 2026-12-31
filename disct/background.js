@@ -1,3 +1,4 @@
+import { panelTabs } from "./chat-bg.js";
 var __defProp = Object.defineProperty;
 var __export = (target, all) => {
   for (var name in all)
@@ -11,8 +12,102 @@ var CLAUDE_HOST = parsed.hostname;
 var CLAUDE_TAB_PATTERN = `${parsed.protocol}//${parsed.hostname}/*`;
 var CLAUDE_API_PATTERN = `${parsed.protocol}//${parsed.hostname}/api/*`;
 
-// src/shared/types.ts
-var ACCOUNT_COLORS = ["#c96442", "#7d8b4e", "#5b7aa6", "#8e5a8a", "#b0893e", "#4f8f87"];
+// src/background/claudeApi.ts
+var SESSION_COOKIE = "sessionKey";
+var ORG_COOKIE = "lastActiveOrg";
+var IDENTITY_PATH = "/api/bootstrap";
+var LOGIN_PATH = "/login";
+var PRESERVED_COOKIES = /* @__PURE__ */ new Set(["__cf_bm", "cf_clearance", "_cfuvid"]);
+var defaultFetch = (input, init) => fetch(input, init);
+var AuthError = class extends Error {
+  constructor(status) {
+    super(`claude.ai answered ${status}`);
+    this.status = status;
+    this.name = "AuthError";
+  }
+  status;
+};
+var NetworkError = class extends Error {
+  constructor(message2) {
+    super(message2);
+    this.name = "NetworkError";
+  }
+};
+var str = (v) => typeof v === "string" && v.length > 0 ? v : void 0;
+var strs = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+function planLabel(org) {
+  const tier = org.rateLimitTier ?? "";
+  const caps = org.capabilities ?? [];
+  if (tier.includes("max_20x")) return "Max 20x";
+  if (tier.includes("max_5x")) return "Max 5x";
+  if (caps.includes("claude_max")) return "Max";
+  if (caps.includes("raven")) return "Team";
+  if (caps.includes("enterprise")) return "Enterprise";
+  if (caps.includes("claude_pro")) return "Pro";
+  return "Free";
+}
+function parseIdentity(json, preferredOrgUuid) {
+  const account = json?.account;
+  const uuid = str(account?.uuid);
+  const email = str(account?.email_address);
+  if (!uuid || !email) throw new Error("Unexpected identity response: missing account uuid or email");
+  const memberships = Array.isArray(account?.memberships) ? account.memberships : [];
+  const orgs = memberships.map((m) => m.organization).filter((o) => !!o && typeof o.uuid === "string");
+  const chatOrgs = orgs.filter((o) => strs(o.capabilities).includes("chat"));
+  const pool = chatOrgs.length > 0 ? chatOrgs : orgs;
+  const org = pool.find((o) => o.uuid === preferredOrgUuid) ?? pool[0];
+  return {
+    accountUuid: uuid,
+    email,
+    name: str(account?.full_name) ?? str(account?.display_name) ?? email,
+    orgUuid: str(org?.uuid) ?? "",
+    orgName: str(org?.name) ?? "",
+    plan: planLabel({ capabilities: strs(org?.capabilities), rateLimitTier: str(org?.rate_limit_tier) ?? null })
+  };
+}
+async function getJson(fetchImpl, path) {
+  let res;
+  try {
+    res = await fetchImpl(`${CLAUDE_ORIGIN}${path}`, {
+      credentials: "include",
+      cache: "no-store",
+      headers: { accept: "application/json" }
+    });
+  } catch (e) {
+    throw new NetworkError(e instanceof Error ? e.message : String(e));
+  }
+  if (res.status === 401 || res.status === 403) throw new AuthError(res.status);
+  if (!res.ok) throw new NetworkError(`claude.ai answered ${res.status}`);
+  try {
+    return await res.json();
+  } catch {
+    throw new NetworkError("claude.ai answered with a non-JSON body");
+  }
+}
+async function whoAmI(opts = {}) {
+  const json = await getJson(opts.fetchImpl ?? defaultFetch, IDENTITY_PATH);
+  if (json?.account === null) throw new AuthError(401);
+  return parseIdentity(json, opts.preferredOrgUuid);
+}
+var usagePath = (orgUuid) => `/api/organizations/${encodeURIComponent(orgUuid)}/usage`;
+async function fetchUsageJson(orgUuid, fetchImpl = defaultFetch) {
+  return getJson(fetchImpl, usagePath(orgUuid));
+}
+function isResourceMiss(apiUrl, statusCode, resourceId) {
+  if (statusCode !== 403 && statusCode !== 404) return false;
+  let u;
+  try {
+    u = new URL(apiUrl);
+  } catch {
+    return false;
+  }
+  return u.origin === CLAUDE_ORIGIN && u.pathname.startsWith("/api/") && u.pathname.toLowerCase().includes(resourceId.toLowerCase());
+}
+var loginUrl = () => `${CLAUDE_ORIGIN}${LOGIN_PATH}`;
+function hostMatchesClaude(cookieDomain) {
+  const d = cookieDomain.replace(/^\./, "");
+  return d === CLAUDE_HOST || CLAUDE_HOST.endsWith(`.${d}`);
+}
 
 // src/background/serial.ts
 function createSerialQueue() {
@@ -23,6 +118,84 @@ function createSerialQueue() {
     return run;
   };
 }
+
+// src/background/bubble.ts
+var KEY = "cas:bubble";
+var COMPLETION = /\/chat_conversations\/[^/?]+\/(retry_)?completion(\?|$)/;
+var DOCK_KEY = /^cas:(prompt:(last|snippets)|note:(universal|account:[\w-]+))$/;
+var serial = createSerialQueue();
+var load = async () => ({ pos: null, hidden: false, done: null, ...(await chrome.storage.local.get(KEY))[KEY] });
+var view = (s) => ({ pos: s.pos, hidden: s.hidden, done: s.done && { at: s.done.at, private: s.done.private } });
+async function push(msg) {
+  const tabs = await chrome.tabs.query({});
+  await Promise.allSettled(tabs.map((t) => t.id === void 0 ? Promise.resolve() : chrome.tabs.sendMessage(t.id, msg)));
+}
+var change = (fn) => serial(async () => {
+  const next = fn(await load());
+  if (!next) return;
+  await chrome.storage.local.set({ [KEY]: next });
+  await push({ cas: "bubble:view", view: view(next) });
+});
+var seen = (tabId) => change((s) => s.done && (tabId === void 0 || s.done.tabId === tabId) ? { ...s, done: null } : null);
+var refreshBubbles = () => push({ cas: "bubble:refresh" });
+async function openChat(finished) {
+  const done = finished ? (await load()).done : null;
+  const tab = done ? await chrome.tabs.get(done.tabId).catch(() => void 0) : void 0;
+  await seen();
+  return { pick: /\/chat\/([0-9a-f-]{36})/.exec(tab?.url ?? "")?.[1] ?? "", incognito: tab?.incognito };
+}
+async function handle(msg, sender) {
+  const fromClaude = (sender.url ?? "").startsWith(CLAUDE_TAB_PATTERN.replace(/\*$/, ""));
+  switch (msg.cas) {
+    case "bubble:get":
+      return view(await load());
+    case "bubble:move": {
+      const clamp = (n) => Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1;
+      await change((s) => ({ ...s, pos: { x: clamp(msg.pos.x), y: clamp(msg.pos.y) } }));
+      return null;
+    }
+    case "bubble:seen":
+      await seen();
+      return null;
+    case "bubble:chat":
+      return openChat(msg.finished);
+    case "dock:get":
+      return fromClaude ? chrome.storage.local.get(msg.keys.filter((k) => DOCK_KEY.test(k))) : {};
+    case "dock:set":
+      if (fromClaude) await chrome.storage.local.set(Object.fromEntries(Object.entries(msg.items).filter(([k]) => DOCK_KEY.test(k))));
+      return null;
+  }
+}
+function installBubble() {
+  void chrome.storage.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" })?.catch(() => console.warn("Could not lock extension storage"));
+  chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+    if (typeof msg?.cas !== "string" || !sender.tab) return false;
+    void handle(msg, sender).then(respond, () => respond(null));
+    return true;
+  });
+  chrome.webRequest.onCompleted.addListener(
+    (d) => {
+      if (d.method === "POST" && COMPLETION.test(d.url) && panelTabs.delete(d.tabId)) return;
+      if (d.method !== "POST" || d.statusCode !== 200 || d.tabId < 0 || !COMPLETION.test(d.url)) return;
+      void (async () => {
+        const tab = await chrome.tabs.get(d.tabId);
+        const win = await chrome.windows.get(tab.windowId);
+        if (tab.active && win.focused) return;
+        await change((s) => ({ ...s, done: { at: Date.now(), tabId: d.tabId, private: tab.incognito } }));
+      })().catch(() => console.warn("Could not announce a finished reply"));
+    },
+    { urls: [CLAUDE_API_PATTERN], types: ["xmlhttprequest"] }
+  );
+  chrome.tabs.onActivated.addListener((info) => void seen(info.tabId));
+  chrome.tabs.onRemoved.addListener((tabId) => void seen(tabId));
+  chrome.commands?.onCommand.addListener((command) => {
+    if (command === "toggle-bubble") void change((s) => ({ ...s, hidden: !s.hidden }));
+    if (command === "open-chat") void chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => t && chrome.tabs.sendMessage(t.id, { cas: "panel:toggle" })).catch(() => void 0);
+  });
+}
+
+// src/shared/types.ts
+var ACCOUNT_COLORS = ["#c96442", "#7d8b4e", "#5b7aa6", "#8e5a8a", "#b0893e", "#4f8f87"];
 
 // src/background/accounts.ts
 var STORE_KEY = "cas:state";
@@ -281,103 +454,6 @@ var AccountStore = class {
     });
   }
 };
-
-// src/background/claudeApi.ts
-var SESSION_COOKIE = "sessionKey";
-var ORG_COOKIE = "lastActiveOrg";
-var IDENTITY_PATH = "/api/bootstrap";
-var LOGIN_PATH = "/login";
-var PRESERVED_COOKIES = /* @__PURE__ */ new Set(["__cf_bm", "cf_clearance", "_cfuvid"]);
-var defaultFetch = (input, init) => fetch(input, init);
-var AuthError = class extends Error {
-  constructor(status) {
-    super(`claude.ai answered ${status}`);
-    this.status = status;
-    this.name = "AuthError";
-  }
-  status;
-};
-var NetworkError = class extends Error {
-  constructor(message2) {
-    super(message2);
-    this.name = "NetworkError";
-  }
-};
-var str = (v) => typeof v === "string" && v.length > 0 ? v : void 0;
-var strs = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
-function planLabel(org) {
-  const tier = org.rateLimitTier ?? "";
-  const caps = org.capabilities ?? [];
-  if (tier.includes("max_20x")) return "Max 20x";
-  if (tier.includes("max_5x")) return "Max 5x";
-  if (caps.includes("claude_max")) return "Max";
-  if (caps.includes("raven")) return "Team";
-  if (caps.includes("enterprise")) return "Enterprise";
-  if (caps.includes("claude_pro")) return "Pro";
-  return "Free";
-}
-function parseIdentity(json, preferredOrgUuid) {
-  const account = json?.account;
-  const uuid = str(account?.uuid);
-  const email = str(account?.email_address);
-  if (!uuid || !email) throw new Error("Unexpected identity response: missing account uuid or email");
-  const memberships = Array.isArray(account?.memberships) ? account.memberships : [];
-  const orgs = memberships.map((m) => m.organization).filter((o) => !!o && typeof o.uuid === "string");
-  const chatOrgs = orgs.filter((o) => strs(o.capabilities).includes("chat"));
-  const pool = chatOrgs.length > 0 ? chatOrgs : orgs;
-  const org = pool.find((o) => o.uuid === preferredOrgUuid) ?? pool[0];
-  return {
-    accountUuid: uuid,
-    email,
-    name: str(account?.full_name) ?? str(account?.display_name) ?? email,
-    orgUuid: str(org?.uuid) ?? "",
-    orgName: str(org?.name) ?? "",
-    plan: planLabel({ capabilities: strs(org?.capabilities), rateLimitTier: str(org?.rate_limit_tier) ?? null })
-  };
-}
-async function getJson(fetchImpl, path) {
-  let res;
-  try {
-    res = await fetchImpl(`${CLAUDE_ORIGIN}${path}`, {
-      credentials: "include",
-      cache: "no-store",
-      headers: { accept: "application/json" }
-    });
-  } catch (e) {
-    throw new NetworkError(e instanceof Error ? e.message : String(e));
-  }
-  if (res.status === 401 || res.status === 403) throw new AuthError(res.status);
-  if (!res.ok) throw new NetworkError(`claude.ai answered ${res.status}`);
-  try {
-    return await res.json();
-  } catch {
-    throw new NetworkError("claude.ai answered with a non-JSON body");
-  }
-}
-async function whoAmI(opts = {}) {
-  const json = await getJson(opts.fetchImpl ?? defaultFetch, IDENTITY_PATH);
-  if (json?.account === null) throw new AuthError(401);
-  return parseIdentity(json, opts.preferredOrgUuid);
-}
-var usagePath = (orgUuid) => `/api/organizations/${encodeURIComponent(orgUuid)}/usage`;
-async function fetchUsageJson(orgUuid, fetchImpl = defaultFetch) {
-  return getJson(fetchImpl, usagePath(orgUuid));
-}
-function isResourceMiss(apiUrl, statusCode, resourceId) {
-  if (statusCode !== 403 && statusCode !== 404) return false;
-  let u;
-  try {
-    u = new URL(apiUrl);
-  } catch {
-    return false;
-  }
-  return u.origin === CLAUDE_ORIGIN && u.pathname.startsWith("/api/") && u.pathname.toLowerCase().includes(resourceId.toLowerCase());
-}
-var loginUrl = () => `${CLAUDE_ORIGIN}${LOGIN_PATH}`;
-function hostMatchesClaude(cookieDomain) {
-  const d = cookieDomain.replace(/^\./, "");
-  return d === CLAUDE_HOST || CLAUDE_HOST.endsWith(`.${d}`);
-}
 
 // src/background/cookieJar.ts
 var cookieJar_exports = {};
@@ -751,17 +827,17 @@ var AddAccountFlow = class {
 };
 
 // src/background/privateWindow.ts
-var KEY = "cas:private";
-var serial = createSerialQueue();
-var read = async () => (await chrome.storage.session.get(KEY))[KEY];
-var write = (login) => chrome.storage.session.set({ [KEY]: login });
+var KEY2 = "cas:private";
+var serial2 = createSerialQueue();
+var read = async () => (await chrome.storage.session.get(KEY2))[KEY2];
+var write = (login) => chrome.storage.session.set({ [KEY2]: login });
 var sessionOf = (cookies) => cookies.find((c) => c.name === SESSION_COOKIE);
 var storeOf = async (tabIds) => (await chrome.cookies.getAllCookieStores()).find((s) => s.tabIds.some((id) => tabIds.includes(id)))?.id;
 var privateClaudeTabIds = async () => (await chrome.tabs.query({ url: CLAUDE_TAB_PATTERN })).filter((t) => t.incognito).flatMap((t) => t.id === void 0 ? [] : [t.id]);
-var privateAccountId = () => serial(async () => (await read())?.holder ?? null);
-var privateIdle = () => serial(async () => void 0);
-var privateTracked = () => serial(async () => await read() !== void 0);
-var openPrivate = (deps, accountId) => serial(() => open(deps, accountId));
+var privateAccountId = () => serial2(async () => (await read())?.holder ?? null);
+var privateIdle = () => serial2(async () => void 0);
+var privateTracked = () => serial2(async () => await read() !== void 0);
+var openPrivate = (deps, accountId) => serial2(() => open(deps, accountId));
 async function open(deps, accountId) {
   if (!await chrome.extension.isAllowedIncognitoAccess())
     throw new Error("First turn on \u201CAllow in Incognito\u201D (Brave: \u201CAllow in Private\u201D) on this extension\u2019s Details page.");
@@ -805,7 +881,7 @@ async function open(deps, accountId) {
     throw e;
   }
 }
-var privateReport = (deps, tabId, holder) => serial(async () => {
+var privateReport = (deps, tabId, holder) => serial2(async () => {
   const current = await read();
   if (!current || await storeOf([tabId]) !== current.storeId) return null;
   const session = sessionOf(await snapshot(current.storeId));
@@ -831,11 +907,11 @@ async function keepRenewed(deps, accountId, oldKey, session) {
 async function onPrivateCookieChanged(info) {
   if (info.removed || info.cookie.name !== SESSION_COOKIE) return;
   if (info.cookie.storeId !== (await read())?.storeId) return;
-  const push = { type: "private:check" };
-  await Promise.allSettled((await privateClaudeTabIds()).map((id) => chrome.tabs.sendMessage(id, push)));
+  const push2 = { type: "private:check" };
+  await Promise.allSettled((await privateClaudeTabIds()).map((id) => chrome.tabs.sendMessage(id, push2)));
 }
-var onWindowRemoved = () => serial(async () => {
-  if ((await chrome.windows.getAll()).every((w) => !w.incognito)) await chrome.storage.session.remove(KEY);
+var onWindowRemoved = () => serial2(async () => {
+  if ((await chrome.windows.getAll()).every((w) => !w.incognito)) await chrome.storage.session.remove(KEY2);
 });
 
 // src/shared/resourceKey.ts
@@ -880,10 +956,10 @@ var RescueTracker = class {
     this.misses.set(d.tabId, { ref });
     return previous?.ref.key === ref.key ? null : d.tabId;
   }
-  onTabUpdated(tabId, change) {
+  onTabUpdated(tabId, change2) {
     const m = this.misses.get(tabId);
     if (!m) return;
-    if (change.status === "loading" || change.url !== void 0 && parseResourceUrl(change.url)?.key !== m.ref.key) {
+    if (change2.status === "loading" || change2.url !== void 0 && parseResourceUrl(change2.url)?.key !== m.ref.key) {
       this.misses.delete(tabId);
     }
   }
@@ -1683,10 +1759,10 @@ async function buildUiState(deps) {
     error: deps.lastError()
   };
 }
-async function broadcastPush(push) {
-  await chrome.runtime.sendMessage(push).catch(() => void 0);
+async function broadcastPush(push2) {
+  await chrome.runtime.sendMessage(push2).catch(() => void 0);
   const tabs = await chrome.tabs.query({ url: CLAUDE_TAB_PATTERN });
-  await Promise.allSettled(tabs.map((t) => t.id === void 0 ? Promise.resolve() : chrome.tabs.sendMessage(t.id, push)));
+  await Promise.allSettled(tabs.map((t) => t.id === void 0 ? Promise.resolve() : chrome.tabs.sendMessage(t.id, push2)));
 }
 async function refreshUsage(deps, maxAgeMs) {
   await deps.switcher.idle();
@@ -1832,7 +1908,7 @@ function createRouter(deps) {
         return fail(`Unknown request ${req.type}`);
     }
   }
-  return async function handle2(req, sender) {
+  return async function handle3(req, sender) {
     if (fromPage(sender) && !PAGE_REQUESTS.has(req.type)) return fail("Not available from a claude.ai page");
     try {
       return await route(req, sender);
@@ -1843,7 +1919,7 @@ function createRouter(deps) {
 }
 
 // src/background/serviceHealth.ts
-var KEY2 = "cas:service-health:v1";
+var KEY3 = "cas:service-health:v1";
 function header(headers, name) {
   return headers?.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value;
 }
@@ -1862,7 +1938,7 @@ var ServiceHealthTracker = class {
   area;
   now;
   async all() {
-    const raw = (await this.area.get(KEY2))[KEY2];
+    const raw = (await this.area.get(KEY3))[KEY3];
     if (!raw || typeof raw !== "object") return {};
     const state = raw;
     const now2 = this.now();
@@ -1885,12 +1961,12 @@ var ServiceHealthTracker = class {
       challenge,
       detail: status === 429 ? retryAfter ? "Server requested a cooldown until the indicated time." : "Rate limit reported by the server." : challenge ? "A browser security challenge was returned. Complete it in the affected tab." : `HTTP ${status}`
     };
-    await this.area.set({ [KEY2]: state });
+    await this.area.set({ [KEY3]: state });
   }
   async clear(accountId) {
     const state = await this.all();
     delete state[accountId];
-    await this.area.set({ [KEY2]: state });
+    await this.area.set({ [KEY3]: state });
   }
 };
 
@@ -1985,15 +2061,17 @@ var routerDeps = {
   lastSwitch: () => lastSwitch,
   lastError: () => lastError
 };
-var handle = createRouter(routerDeps);
+var handle2 = createRouter(routerDeps);
 async function broadcast() {
+  void refreshBubbles().catch(() => void 0);
   await broadcastPush({ type: "state", state: await buildUiState(routerDeps) });
 }
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!isRequest(msg)) return false;
-  void handle(msg, sender).then(sendResponse).catch(() => sendResponse({ ok: false, error: "The extension could not handle that request" }));
+  void handle2(msg, sender).then(sendResponse).catch(() => sendResponse({ ok: false, error: "The extension could not handle that request" }));
   return true;
 });
+installBubble();
 chrome.cookies.onChanged.addListener((info) => {
   void addFlow.onCookieChanged(info).catch(() => console.warn("Could not check the new claude.ai login"));
   void onPrivateCookieChanged(info).catch(() => console.warn("Could not check the private login"));
@@ -2035,8 +2113,8 @@ async function setFocusedTab(tabId) {
     await tracker.setActive(null, null);
     return;
   }
-  const seen = (await chrome.storage.session.get(SEEN_TABS_KEY))[SEEN_TABS_KEY];
-  const keys = Array.isArray(seen) ? seen.filter((x) => typeof x === "string") : [];
+  const seen2 = (await chrome.storage.session.get(SEEN_TABS_KEY))[SEEN_TABS_KEY];
+  const keys = Array.isArray(seen2) ? seen2.filter((x) => typeof x === "string") : [];
   const seenKey = `${localDay(now())}:${state.activeId}:${tabId}`;
   if (!keys.includes(seenKey)) {
     keys.push(seenKey);
@@ -2059,9 +2137,9 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
   }
   void chrome.tabs.query({ active: true, windowId }).then((tabs) => setFocusedTab(tabs[0]?.id)).catch(() => console.warn("Could not inspect the focused browser window"));
 });
-chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
-  rescue.onTabUpdated(tabId, change);
-  if (change.status === "complete" && tab.active) {
+chrome.tabs.onUpdated.addListener((tabId, change2, tab) => {
+  rescue.onTabUpdated(tabId, change2);
+  if (change2.status === "complete" && tab.active) {
     void setFocusedTab(tabId).catch(() => console.warn("Could not resume Claude dwell timer"));
   }
 });
@@ -2102,8 +2180,8 @@ chrome.webRequest.onCompleted.addListener(
       if (tabId === null) return;
       const info = await rescue.info(tabId);
       if (!info) return;
-      const push = { type: "rescue:show", rescue: info };
-      await chrome.tabs.sendMessage(tabId, push).catch(() => void 0);
+      const push2 = { type: "rescue:show", rescue: info };
+      await chrome.tabs.sendMessage(tabId, push2).catch(() => void 0);
     }).catch(() => console.warn("Could not check a claude.ai link"));
   },
   { urls: [CLAUDE_API_PATTERN], types: ["xmlhttprequest"] },

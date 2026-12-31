@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat with Claude</title>
+<style>
+  :root { color-scheme: light dark; --bg: #faf9f5; --box: #f0eee6; --text: #141413; --muted: #73726c; --line: rgba(31,30,29,.16); }
+  @media (prefers-color-scheme: dark) { :root { --bg: #262624; --box: #30302e; --text: #faf9f5; --muted: #9c9a92; --line: rgba(222,220,209,.16); } }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, sans-serif; }
+  body.inc { color-scheme: dark; --bg: #221d30; --box: #322a47; --text: #f4f0ff; --muted: #ab9fc9; --line: rgba(244,240,255,.16); }
+  nav { display: flex; gap: 6px; padding: 8px 8px 0; }
+  nav button { flex: 1; } nav #close { flex: none; width: 28px; }
+  nav button[aria-pressed="true"] { background: #c96442; color: #fff; }
+  header { display: flex; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); }
+  select, button, textarea { font: inherit; color: inherit; background: var(--box); border: 1px solid var(--line); border-radius: 8px; }
+  select { flex: 1; min-width: 0; padding: 4px; }
+  #who { padding: 2px 10px; font-size: 11px; color: var(--muted); }
+  #log { flex: 1; overflow-y: auto; padding: 8px 10px; }
+  .msg { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 10px; }
+  .you { margin-left: 40px; padding: 6px 10px; border-radius: 10px; background: var(--box); }
+  .err { color: #d6455d; }
+  form { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--line); }
+  textarea { flex: 1; resize: none; padding: 6px 8px; }
+  form button { background: #c96442; color: #fff; padding: 0 12px; }
+  button { cursor: pointer; } button:disabled { opacity: .5; }
+</style>
+</head>
+<body>
+  <nav aria-label="Window"><button id="main" aria-pressed="true">Normal window</button><button id="inc" aria-pressed="false">Incognito</button><button id="close" title="Close" aria-label="Close">×</button></nav>
+  <header><select id="pick" aria-label="Chat"></select><button id="reload" title="Refresh">↻</button></header>
+  <div id="who"></div>
+  <div id="log" aria-live="polite"></div>
+  <form id="form"><textarea id="input" rows="2" placeholder="Message Claude"></textarea><button id="send">Send</button></form>
+  <script src="chat.js"></script>
+</body>
+</html>
