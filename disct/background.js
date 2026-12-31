@@ -181,11 +181,17 @@ function installBubble() {
         const tab = await chrome.tabs.get(d.tabId);
         const win = await chrome.windows.get(tab.windowId);
         if (tab.active && win.focused) return;
+        await chrome.notifications.create(`cas-done:${tab.id}`, { type: "basic", iconUrl: "icons/icon-128.png", title: "Claude has finished", message: tab.incognito ? "Reply ready in Incognito" : "Click to open the chat" });
         await change((s) => ({ ...s, done: { at: Date.now(), tabId: d.tabId, private: tab.incognito } }));
       })().catch(() => console.warn("Could not announce a finished reply"));
     },
     { urls: [CLAUDE_API_PATTERN], types: ["xmlhttprequest"] }
   );
+  chrome.notifications.onClicked.addListener((id) => {
+    if (!id.startsWith("cas-done:")) return;
+    void chrome.notifications.clear(id);
+    void chrome.tabs.update(Number(id.slice(9)), { active: true }).then((t) => chrome.windows.update(t.windowId, { focused: true })).catch(() => void 0);
+  });
   chrome.tabs.onActivated.addListener((info) => void seen(info.tabId));
   chrome.tabs.onRemoved.addListener((tabId) => void seen(tabId));
   chrome.commands?.onCommand.addListener((command) => {

@@ -10,7 +10,8 @@
     "storage",
     "alarms",
     "webRequest",
-    "downloads"
+    "downloads",
+    "notifications"
   ],
   "host_permissions": [
     "https://claude.ai/*",

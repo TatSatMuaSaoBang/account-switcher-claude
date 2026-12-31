@@ -515,18 +515,55 @@ img.avatar { object-fit: cover; }
     };
   }
 
+  // src/content/chatPanel.ts
+  var panel = null;
+  var panelRoot = null;
+  var placePanel = () => {
+    const w = Math.min(360, innerWidth - 16), h = Math.min(520, innerHeight - 16);
+    const r = panelRoot.querySelector(".pill")?.getBoundingClientRect();
+    const at = r && r.width ? r : { top: innerHeight - 90, bottom: innerHeight - 44, right: innerWidth - 20 };
+    const fit = (v, max) => Math.max(8, Math.min(v, max - 8));
+    panel.style.cssText = `position:fixed;z-index:2147483647;border:0;border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.35);width:${w}px;height:${h}px;` + `left:${fit(at.right - w, innerWidth - w)}px;top:${fit(at.top > innerHeight / 2 ? at.top - h - 8 : at.bottom + 8, innerHeight - h)}px`;
+  };
+  function togglePanel(pick = "", incognito = chrome.extension?.inIncognitoContext) {
+    if (!chrome.runtime?.id) return;
+    panelRoot ||= ensureHost(document);
+    if (panel && !pick) {
+      panel.hidden = !panel.hidden;
+      if (!panel.hidden) {
+        placePanel();
+        panel.contentWindow?.postMessage("cas-open", "*");
+      }
+      return;
+    }
+    panel?.remove();
+    const frame = panel = document.createElement("iframe");
+    frame.title = "Chat with Claude";
+    panelRoot.appendChild(frame);
+    placePanel();
+    const port = chrome.runtime.connect({ name: "cas-token" });
+    port.onMessage.addListener(({ token }) => {
+      frame.src = `${chrome.runtime.getURL("chat.html")}#${token}:${pick}:${incognito ? 1 : ""}`;
+      port.disconnect();
+    });
+  }
+  addEventListener("message", (e) => {
+    if (panel && e.source === panel.contentWindow && e.data === "cas-close") panel.hidden = true;
+  });
+
   // src/content/bubbleClient.ts
   var ask = (msg) => chrome.runtime.sendMessage(msg);
   var quiet = (msg) => void ask(msg).catch(() => void 0);
   var bubbleExtras = {
     onMove: (pos) => quiet({ cas: "bubble:move", pos }),
     onSeen: () => quiet({ cas: "bubble:seen" }),
-    onChat: (finished) => quiet({ cas: "bubble:chat", finished }),
+    onChat: (finished) => void ask({ cas: "bubble:chat", finished }).then((v) => togglePanel(v?.pick, v?.incognito)).catch(() => void 0),
     connect(view, refresh) {
       chrome.runtime.onMessage.addListener((msg) => {
         const push = msg;
         if (push?.cas === "bubble:view") view.setBubble(push.view);
         else if (push?.cas === "bubble:refresh") refresh?.();
+        else if (push?.cas === "panel:toggle") togglePanel();
         return false;
       });
       void ask({ cas: "bubble:get" }).then((v) => v && view.setBubble(v)).catch(() => void 0);
