@@ -751,594 +751,92 @@ var AddAccountFlow = class {
 };
 
 // src/background/privateWindow.ts
-var KEY = "cas:private-tabs";
-var CLAUDE_PATTERN = `${CLAUDE_ORIGIN}/*`;
-var CLAUDE_SUBDOMAIN_PATTERN = CLAUDE_HOST === "localhost" ? null : `${new URL(CLAUDE_ORIGIN).protocol}//*.${CLAUDE_HOST}/*`;
-var FETCH_PATTERNS = [CLAUDE_PATTERN, ...CLAUDE_SUBDOMAIN_PATTERN ? [CLAUDE_SUBDOMAIN_PATTERN] : []].flatMap((urlPattern) => [
-  { urlPattern, requestStage: "Request" },
-  { urlPattern, requestStage: "Response" }
-]);
-var cloneCookies = (cookies) => cookies.map((c) => ({ ...c }));
-var sessionValue = (cookies) => cookies.find((c) => c.name === SESSION_COOKIE)?.value;
-function isClaudeHost(host) {
-  const normalized = host.replace(/^\./, "").toLowerCase();
-  return normalized === CLAUDE_HOST || normalized.endsWith("." + CLAUDE_HOST);
-}
-function cookieKey(c) {
-  return [c.name, c.domain.replace(/^\./, "").toLowerCase(), c.path || "/"].join("|");
-}
-function defaultCookiePath(pathname) {
-  if (!pathname || pathname[0] !== "/" || pathname === "/") return "/";
-  const last = pathname.lastIndexOf("/");
-  return last <= 0 ? "/" : pathname.slice(0, last);
-}
-function parseSetCookie(raw, responseUrl, nowMs) {
-  let url;
+var KEY = "cas:private";
+var serial = createSerialQueue();
+var read = async () => (await chrome.storage.session.get(KEY))[KEY];
+var write = (login) => chrome.storage.session.set({ [KEY]: login });
+var sessionOf = (cookies) => cookies.find((c) => c.name === SESSION_COOKIE);
+var storeOf = async (tabIds) => (await chrome.cookies.getAllCookieStores()).find((s) => s.tabIds.some((id) => tabIds.includes(id)))?.id;
+var privateClaudeTabIds = async () => (await chrome.tabs.query({ url: CLAUDE_TAB_PATTERN })).filter((t) => t.incognito).flatMap((t) => t.id === void 0 ? [] : [t.id]);
+var privateAccountId = () => serial(async () => (await read())?.holder ?? null);
+var privateIdle = () => serial(async () => void 0);
+var privateTracked = () => serial(async () => await read() !== void 0);
+var openPrivate = (deps, accountId) => serial(() => open(deps, accountId));
+async function open(deps, accountId) {
+  if (!await chrome.extension.isAllowedIncognitoAccess())
+    throw new Error("First turn on \u201CAllow in Incognito\u201D (Brave: \u201CAllow in Private\u201D) on this extension\u2019s Details page.");
+  const current = await read();
+  const claudeTabs = await privateClaudeTabIds();
+  const ours = current === void 0 ? [] : await chrome.tabs.query({ windowId: current.windowId }).catch(() => []);
+  const tabIds = [...claudeTabs, ...ours.flatMap((t) => t.incognito && t.id !== void 0 ? [t.id] : [])];
+  const openStore = tabIds.length > 0 ? await storeOf(tabIds) : void 0;
+  const signedIn = openStore !== void 0 && hasLiveSession(await snapshot(openStore), deps.now());
+  const keep = signedIn && current?.holder !== null;
+  if (keep && current?.holder !== accountId) {
+    const holder = current?.holder ? await deps.store.get(current.holder) : void 0;
+    throw new Error(`Close your private claude.ai window first. Incognito is already using ${holder?.label ?? "another account"}.`);
+  }
+  const openTabId = claudeTabs[0];
+  if (keep && openTabId !== void 0) {
+    const tab = await chrome.tabs.update(openTabId, { active: true });
+    if (tab?.windowId !== void 0) await chrome.windows.update(tab.windowId, { focused: true });
+    return;
+  }
+  await saveCurrentSession(deps).catch(() => void 0);
+  const account = await deps.store.get(accountId);
+  if (!account || !hasLiveSession(account.cookies, deps.now())) throw new Error("That account is signed out \u2014 sign in again.");
+  const win = await chrome.windows.create({ incognito: true, url: "about:blank" });
+  const windowId = win?.id;
+  const tabId = win?.tabs?.[0]?.id;
+  if (windowId === void 0 || tabId === void 0) throw new Error("Chrome would not open a private window.");
   try {
-    url = new URL(responseUrl);
-  } catch {
-    return null;
-  }
-  const baseOrigin = new URL(CLAUDE_ORIGIN);
-  if (url.protocol !== baseOrigin.protocol || !isClaudeHost(url.hostname) || baseOrigin.port && url.port !== baseOrigin.port) return null;
-  const parts = raw.split(";");
-  const first = (parts.shift() ?? "").trim();
-  const equals = first.indexOf("=");
-  if (equals <= 0) return null;
-  const name = first.slice(0, equals).trim();
-  const value = first.slice(equals + 1).trim();
-  if (!name || PRESERVED_COOKIES.has(name)) return null;
-  let domain = url.hostname;
-  let hostOnly = true;
-  let path = defaultCookiePath(url.pathname);
-  let secure = false;
-  let httpOnly = false;
-  let sameSite = "unspecified";
-  let expirationDate;
-  let maxAge;
-  for (const rawAttr of parts) {
-    const attr = rawAttr.trim();
-    if (!attr) continue;
-    const index = attr.indexOf("=");
-    const key = (index < 0 ? attr : attr.slice(0, index)).trim().toLowerCase();
-    const val = index < 0 ? "" : attr.slice(index + 1).trim();
-    if (key === "domain" && val) {
-      const candidate = val.replace(/^\./, "").toLowerCase();
-      if (!isClaudeHost(candidate) || !(url.hostname === candidate || url.hostname.endsWith("." + candidate))) return null;
-      domain = "." + candidate;
-      hostOnly = false;
-    } else if (key === "path" && val.startsWith("/")) {
-      path = val;
-    } else if (key === "secure") {
-      secure = true;
-    } else if (key === "httponly") {
-      httpOnly = true;
-    } else if (key === "samesite") {
-      const normalized = val.toLowerCase();
-      if (normalized === "strict") sameSite = "strict";
-      else if (normalized === "lax") sameSite = "lax";
-      else if (normalized === "none") sameSite = "no_restriction";
-    } else if (key === "max-age" && val) {
-      const n = Number(val);
-      if (Number.isFinite(n)) maxAge = n;
-    } else if (key === "expires" && val) {
-      const parsed2 = Date.parse(val);
-      if (!Number.isNaN(parsed2)) expirationDate = parsed2 / 1e3;
-    }
-  }
-  if (maxAge !== void 0) expirationDate = nowMs / 1e3 + maxAge;
-  const remove = maxAge !== void 0 && maxAge <= 0 || expirationDate !== void 0 && expirationDate * 1e3 <= nowMs;
-  const cookie = {
-    name,
-    value,
-    domain,
-    path,
-    secure,
-    httpOnly,
-    sameSite,
-    hostOnly,
-    ...expirationDate !== void 0 && maxAge !== void 0 && maxAge > 0 ? { expirationDate } : expirationDate !== void 0 && maxAge === void 0 ? { expirationDate } : {}
-  };
-  return { cookie, remove };
-}
-function applyCookie(cookies, parsed2) {
-  const key = cookieKey(parsed2.cookie);
-  const next = cookies.filter((c) => cookieKey(c) !== key);
-  if (!parsed2.remove) next.push(parsed2.cookie);
-  return next;
-}
-function matchesCookie(c, url, nowMs) {
-  if (c.expirationDate !== void 0 && c.expirationDate * 1e3 <= nowMs) return false;
-  const domain = c.domain.replace(/^\./, "").toLowerCase();
-  const host = url.hostname.toLowerCase();
-  const domainMatches = c.hostOnly ? host === domain : host === domain || host.endsWith("." + domain);
-  if (!domainMatches) return false;
-  if (c.secure && url.protocol !== "https:") return false;
-  const path = c.path || "/";
-  if (url.pathname !== path && !url.pathname.startsWith(path.endsWith("/") ? path : path + "/")) return false;
-  return true;
-}
-function pageCookieValues(cookies) {
-  return cookies.filter((cookie) => !cookie.httpOnly && !PRESERVED_COOKIES.has(cookie.name)).map((cookie) => ({ ...cookie }));
-}
-function buildPreScript(accountId, cookies) {
-  const prefix = JSON.stringify("__cas_" + accountId + "__:");
-  const cookieValues = JSON.stringify(pageCookieValues(cookies));
-  const httpOnlyNames = JSON.stringify([...new Set(cookies.filter((cookie) => cookie.httpOnly).map((cookie) => cookie.name))]);
-  return [
-    "(() => {",
-    "  const PREFIX = " + prefix + ";",
-    "  const HTTP_ONLY_NAMES = new Set(" + httpOnlyNames + ");",
-    "  const cookieKey = (c) => c.name + '|' + c.domain + '|' + c.path;",
-    "  let virtualCookies = new Map((" + cookieValues + ").map((c) => [cookieKey(c), c]));",
-    "  const patchStorage = (storage) => {",
-    "    try {",
-    "      const get = storage.getItem.bind(storage);",
-    "      const set = storage.setItem.bind(storage);",
-    "      const remove = storage.removeItem.bind(storage);",
-    "      const keyNative = storage.key.bind(storage);",
-    "      const lengthDescriptor = Object.getOwnPropertyDescriptor(Storage.prototype, 'length');",
-    "      const nativeLength = () => lengthDescriptor?.get ? lengthDescriptor.get.call(storage) : 0;",
-    "      const ownKeys = () => { const out=[]; for(let i=0,n=nativeLength();i<n;i++){ const k=keyNative(i); if(k && k.startsWith(PREFIX)) out.push(k); } return out; };",
-    "      Object.defineProperties(storage, {",
-    "        getItem: { configurable:true, value:(k)=>get(PREFIX + String(k)) },",
-    "        setItem: { configurable:true, value:(k,v)=>set(PREFIX + String(k), String(v)) },",
-    "        removeItem: { configurable:true, value:(k)=>remove(PREFIX + String(k)) },",
-    "        clear: { configurable:true, value:()=>ownKeys().forEach((k)=>remove(k)) },",
-    "        key: { configurable:true, value:(i)=>ownKeys()[i]?.slice(PREFIX.length) ?? null },",
-    "        length: { configurable:true, get:()=>ownKeys().length }",
-    "      });",
-    "    } catch {}",
-    "  };",
-    "  try { patchStorage(window.localStorage); patchStorage(window.sessionStorage); } catch {}",
-    "  try { const sw=navigator.serviceWorker; if(sw) Object.defineProperty(Object.getPrototypeOf(sw), 'register', {configurable:true,value:()=>Promise.reject(new DOMException('Service workers are disabled in isolated Claude tabs','SecurityError'))}); } catch {}",
-    "  try {",
-    "    const idb = window.indexedDB;",
-    "    const open = idb.open.bind(idb);",
-    "    const del = idb.deleteDatabase.bind(idb);",
-    "    Object.defineProperty(idb, 'open', { configurable:true, value:(name,...args)=>open(PREFIX + String(name), ...args) });",
-    "    Object.defineProperty(idb, 'deleteDatabase', { configurable:true, value:(name,...args)=>del(PREFIX + String(name), ...args) });",
-    "    if (idb.databases) { const databases=idb.databases.bind(idb); Object.defineProperty(idb,'databases',{configurable:true,value:async()=> (await databases()).filter(d=>d.name?.startsWith(PREFIX)).map(d=>({...d,name:d.name.slice(PREFIX.length)}))}); }",
-    "  } catch {}",
-    "  try {",
-    "    const cacheStorage = window.caches;",
-    "    const open = cacheStorage.open.bind(cacheStorage), del = cacheStorage.delete.bind(cacheStorage), has = cacheStorage.has.bind(cacheStorage), keys = cacheStorage.keys.bind(cacheStorage);",
-    "    Object.defineProperties(cacheStorage, {",
-    "      open: { configurable:true, value:(name)=>open(PREFIX + String(name)) },",
-    "      delete: { configurable:true, value:(name)=>del(PREFIX + String(name)) },",
-    "      has: { configurable:true, value:(name)=>has(PREFIX + String(name)) },",
-    "      keys: { configurable:true, value:async()=> (await keys()).filter(k=>k.startsWith(PREFIX)).map(k=>k.slice(PREFIX.length)) },",
-    "      match: { configurable:true, value:async(request, options)=> { const names=await keys(); for(const name of names){ if(name.startsWith(PREFIX)){ const hit=await (await open(name)).match(request,options); if(hit) return hit; } } return undefined; } }",
-    "    });",
-    "  } catch {}",
-    "  try {",
-    "    const NativeChannel = window.BroadcastChannel;",
-    "    if (NativeChannel) window.BroadcastChannel = class extends NativeChannel { constructor(name){ super(PREFIX + String(name)); } };",
-    "  } catch {}",
-    "  try {",
-    "    const NativeSharedWorker = window.SharedWorker;",
-    "    if (NativeSharedWorker) window.SharedWorker = class extends NativeSharedWorker { constructor(url, options={}) { const opts=typeof options==='string'?{name:options}:{...options}; opts.name=PREFIX+String(opts.name??''); super(url,opts); } };",
-    "  } catch {}",
-    "  try { const locks=navigator.locks; if(locks){ const request=locks.request.bind(locks); Object.defineProperty(locks,'request',{configurable:true,value:(name,...args)=>request(PREFIX+String(name),...args)}); } } catch {}",
-    "  const cookieDomainMatches = (cookie) => { const host=location.hostname.toLowerCase(), rawDomain=String(cookie.domain||host), domain=(rawDomain.startsWith('.')?rawDomain.slice(1):rawDomain).toLowerCase(); return cookie.hostOnly ? host===domain : host===domain || host.endsWith('.'+domain); };",
-    "  const cookiePathMatches = (cookie) => { const path=String(cookie.path||'/'), current=location.pathname||'/'; return current===path || current.startsWith(path.endsWith('/')?path:path+'/'); };",
-    "  const visibleCookies = () => [...virtualCookies.values()].filter(c=>cookieDomainMatches(c)&&cookiePathMatches(c)&&(!c.secure||location.protocol==='https:')&&(!c.expirationDate||c.expirationDate*1000>Date.now())).sort((a,b)=>b.path.length-a.path.length);",
-    "  try {",
-    "    Object.defineProperty(Document.prototype, 'cookie', {",
-    "      configurable:true,",
-    "      get:()=>visibleCookies().map(c=>c.name+'='+c.value).join('; '),",
-    "      set:(raw)=>{",
-    "        const text=String(raw); const pieces=text.split(';'); const first=(pieces.shift()||'').trim(); const eq=first.indexOf('='); if(eq<=0) return;",
-    "        const name=first.slice(0,eq).trim(); const value=first.slice(eq+1).trim(); if(!name||HTTP_ONLY_NAMES.has(name)) return;",
-    "        const attrs=pieces.map(x=>x.trim()); const currentPath=location.pathname||'/'; const lastSlash=currentPath.lastIndexOf('/'); const defaultPath=lastSlash<=0?'/':currentPath.slice(0,lastSlash); const parsed={name,value,domain:location.hostname,hostOnly:true,path:defaultPath,secure:false,httpOnly:false,sameSite:'unspecified'};",
-    "        let expires; let maxAge;",
-    "        for(const attr of attrs){ const i=attr.indexOf('='); const key=(i<0?attr:attr.slice(0,i)).trim().toLowerCase(); const val=i<0?'':attr.slice(i+1).trim(); if(key==='domain'&&val){ const d=val.replace(/^\\./,'').toLowerCase(); if(!(location.hostname===d||location.hostname.endsWith('.'+d))) return; parsed.domain='.'+d; parsed.hostOnly=false; } else if(key==='path'&&val.startsWith('/')) parsed.path=val; else if(key==='secure') parsed.secure=true; else if(key==='max-age'&&val) maxAge=Number(val); else if(key==='expires'&&val) expires=Date.parse(val)/1000; else if(key==='samesite') parsed.sameSite=val.toLowerCase(); }",
-    "        if(maxAge!==undefined) expires=Date.now()/1000+maxAge;",
-    "        const key=cookieKey(parsed); if(maxAge!==undefined&&maxAge<=0 || expires!==undefined&&expires*1000<=Date.now()) virtualCookies.delete(key); else { if(expires!==undefined) parsed.expirationDate=expires; virtualCookies.set(key,parsed); }",
-    "        document.dispatchEvent(new CustomEvent('cas:cookie:set',{detail:{raw:text}}));",
-    "      }",
-    "    });",
-    "    document.addEventListener('cas:cookie:replace',(event)=>{ const next=Array.isArray(event.detail)?event.detail:[]; virtualCookies=new Map(next.map(c=>[cookieKey(c),c])); });",
-    "    Object.defineProperty(window, '__casGetCookieOverrides', { configurable:true, value:()=>visibleCookies().map(c=>({...c})) });",
-    "  } catch {}",
-    "})();"
-  ].join("\n");
-}
-var PrivateTabManager = class {
-  constructor(deps) {
-    this.deps = deps;
-  }
-  deps;
-  queue = createSerialQueue();
-  map = {};
-  hydrated = false;
-  listenersReady = false;
-  /** Values Chrome is about to put in the shared Incognito jar, waiting to be removed. */
-  leaked = /* @__PURE__ */ new Map();
-  /** Request URL by tab and network id: the event that carries Set-Cookie does not include it. */
-  urls = /* @__PURE__ */ new Map();
-  async load() {
-    if (!this.hydrated) {
-      const saved = await chrome.storage.local.get(KEY);
-      this.map = saved[KEY] ?? {};
-      this.hydrated = true;
-    }
-    return this.map;
-  }
-  async persist() {
-    await chrome.storage.local.set({ [KEY]: this.map });
-  }
-  ensureListeners() {
-    if (this.listenersReady) return;
-    this.listenersReady = true;
-    chrome.debugger.onEvent.addListener((source, method, params) => {
-      const target = source;
-      if (target.tabId === void 0) return;
-      if (method === "Target.attachedToTarget") {
-        const p = params;
-        if (!p.sessionId) return;
-        const child = { tabId: target.tabId, sessionId: p.sessionId };
-        void this.load().then(async (map) => {
-          const container = map[String(target.tabId)];
-          if (!container) return;
-          await this.installTarget(child, container, p.targetInfo?.type ?? "iframe");
-        }).catch(() => this.failClosed(target.tabId));
-        return;
-      }
-      if (method === "Fetch.requestPaused") {
-        const paused = params;
-        if (paused.networkId) this.urls.set(`${target.tabId}:${paused.networkId}`, paused.request.url);
-        void this.handlePaused(target, paused).catch(() => this.failClosed(target.tabId));
-        return;
-      }
-      if (method === "Network.responseReceivedExtraInfo") {
-        const p = params;
-        const url = this.urls.get(`${target.tabId}:${p.requestId}`);
-        const raw = Object.entries(p.headers ?? {}).find(([name]) => name.toLowerCase() === "set-cookie")?.[1];
-        if (url && raw) void this.absorb(target.tabId, url, raw.split("\n")).catch(() => this.failClosed(target.tabId));
-      }
-    });
-    chrome.debugger.onDetach.addListener((source, reason) => {
-      const tabId = source.tabId;
-      if (tabId === void 0) return;
-      void this.remove(tabId).then(async () => {
-        if (reason !== "target_closed") await chrome.tabs.remove(tabId).catch(() => void 0);
-      });
-    });
-    chrome.tabs.onRemoved.addListener((tabId) => {
-      void this.remove(tabId);
-    });
-  }
-  async storeIdForTab(tabId) {
-    const stores = await chrome.cookies.getAllCookieStores();
-    const store2 = stores.find((s) => s.tabIds.includes(tabId));
-    if (!store2) throw new Error("Chrome did not expose the Incognito cookie store for this tab.");
-    return store2.id;
-  }
-  async installTarget(target, container, targetType) {
-    if (targetType === "page" || targetType === "iframe") {
-      await chrome.debugger.sendCommand(target, "Page.enable");
-      const source = buildPreScript(container.accountId, container.cookies);
-      await chrome.debugger.sendCommand(target, "Page.addScriptToEvaluateOnNewDocument", { source });
-      await chrome.debugger.sendCommand(target, "Runtime.evaluate", { expression: source, returnByValue: true });
-    }
-    await chrome.debugger.sendCommand(target, "Network.enable");
-    await chrome.debugger.sendCommand(target, "Network.setBypassServiceWorker", { bypass: true });
-    await chrome.debugger.sendCommand(target, "Fetch.enable", { patterns: FETCH_PATTERNS });
-    if (targetType === "page" || targetType === "iframe") {
-      await chrome.debugger.sendCommand(target, "Target.setAutoAttach", {
-        autoAttach: true,
-        waitForDebuggerOnStart: false,
-        flatten: true,
-        filter: [
-          { type: "iframe", exclude: false },
-          { type: "worker", exclude: false },
-          { type: "shared_worker", exclude: false },
-          { type: "other", exclude: true }
-        ]
-      });
-    }
-  }
-  async attach(tabId, container) {
-    const target = { tabId };
-    const knownTargets = await chrome.debugger.getTargets();
-    const alreadyAttached = knownTargets.some((item) => item.tabId === tabId && item.attached);
-    if (alreadyAttached) {
-      await chrome.debugger.sendCommand(target, "Page.enable");
+    const storeId = await storeOf([tabId]);
+    if (!storeId) throw new Error("Chrome would not open a private window.");
+    if (keep && current) {
+      await write({ ...current, windowId });
     } else {
-      await chrome.debugger.attach(target, "1.3");
+      await clear(storeId);
+      await restore(account.cookies, deps.now(), storeId);
+      await write({ accountId, holder: accountId, windowId, storeId, sessionKey: sessionOf(account.cookies).value });
     }
-    try {
-      await this.installTarget(target, container, "page");
-      await this.syncPageCookies(target, container);
-    } catch (error) {
-      if (!alreadyAttached) await chrome.debugger.detach(target).catch(() => void 0);
-      throw error;
-    }
+    await chrome.tabs.update(tabId, { url: loginUrl().replace(/\/login.*$/, "/new") });
+  } catch (e) {
+    await chrome.windows.remove(windowId).catch(() => void 0);
+    throw e;
   }
-  async cookiesForRequest(container, requestUrl, accountCookies = container.cookies) {
-    const url = new URL(requestUrl);
-    const now2 = this.deps.now();
-    const jar = accountCookies.filter(
-      (cookie) => !PRESERVED_COOKIES.has(cookie.name) && matchesCookie(cookie, url, now2)
-    );
-    const cloudflare = await chrome.cookies.getAll({ domain: CLAUDE_HOST, storeId: container.storeId });
-    for (const cookie of cloudflare) {
-      if (!PRESERVED_COOKIES.has(cookie.name)) continue;
-      const stored = {
-        name: cookie.name,
-        value: cookie.value,
-        domain: cookie.domain,
-        path: cookie.path,
-        secure: cookie.secure,
-        httpOnly: cookie.httpOnly,
-        sameSite: String(cookie.sameSite ?? "unspecified"),
-        hostOnly: cookie.hostOnly,
-        ...cookie.expirationDate !== void 0 ? { expirationDate: cookie.expirationDate } : {}
-      };
-      if (matchesCookie(stored, url, now2)) jar.push(stored);
-    }
-    jar.sort((a, b) => b.path.length - a.path.length);
-    return jar.map((cookie) => cookie.name + "=" + cookie.value).join("; ");
+}
+var privateReport = (deps, tabId, holder) => serial(async () => {
+  const current = await read();
+  if (!current || await storeOf([tabId]) !== current.storeId) return null;
+  const session = sessionOf(await snapshot(current.storeId));
+  if (holder !== current.accountId || !session || session.value === current.sessionKey) {
+    await write({ ...current, holder });
+    if (holder !== null || !session) return null;
+    const account = await deps.store.get(current.accountId);
+    if (!account || sessionOf(account.cookies)?.value !== session.value) return null;
+    await deps.store.setStatus(account.id, "signedOut");
+    return "signedOut";
   }
-  async syncPageCookies(target, container) {
-    const values = JSON.stringify(pageCookieValues(container.cookies));
-    const expression = "document.dispatchEvent(new CustomEvent('cas:cookie:replace',{detail:" + values + "}));";
-    void chrome.debugger.sendCommand(target, "Runtime.evaluate", { expression, returnByValue: true }).catch(() => void 0);
+  await keepRenewed(deps, current.accountId, current.sessionKey, session);
+  await write({ ...current, holder, sessionKey: session.value });
+  return null;
+});
+async function keepRenewed(deps, accountId, oldKey, session) {
+  const account = await deps.store.get(accountId);
+  if (account && sessionOf(account.cookies)?.value === oldKey) {
+    await deps.store.setCookies(accountId, [...account.cookies.filter((c) => c.name !== SESSION_COOKIE), session], deps.now());
   }
-  async handlePaused(target, paused) {
-    const requestId = paused.requestId;
-    await this.queue(async () => {
-      const map = await this.load();
-      const container = map[String(target.tabId)];
-      if (!container) {
-        await chrome.debugger.sendCommand(target, "Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => void 0);
-        return;
-      }
-      const isResponse = paused.responseStatusCode !== void 0 || paused.responseErrorReason !== void 0;
-      if (!isResponse) {
-        const cookieHeader = await this.cookiesForRequest(container, paused.request.url, cloneCookies(container.cookies));
-        const headers = Object.entries(paused.request.headers ?? {}).filter(([name]) => name.toLowerCase() !== "cookie").map(([name, value]) => ({ name, value }));
-        if (cookieHeader) headers.push({ name: "Cookie", value: cookieHeader });
-        try {
-          await chrome.debugger.sendCommand(target, "Fetch.continueRequest", { requestId, headers });
-        } catch {
-          await chrome.debugger.sendCommand(target, "Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => void 0);
-        }
-        return;
-      }
-      try {
-        await chrome.debugger.sendCommand(target, "Fetch.continueResponse", { requestId });
-      } catch {
-        await chrome.debugger.sendCommand(target, "Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => void 0);
-        return;
-      }
-      await this.scrub(container.storeId);
-    });
-  }
-  /** Cookies claude.ai set on one tab go to every tab of that account. Tabs of one account share one login. */
-  async absorb(tabId, url, lines) {
-    await this.queue(async () => {
-      const map = await this.load();
-      const container = map[String(tabId)];
-      if (!container) return;
-      const parsed2 = lines.map((line) => parseSetCookie(line, url, this.deps.now())).filter((c) => c !== null);
-      if (parsed2.length === 0) return;
-      const siblings = Object.values(map).filter((other) => other.accountId === container.accountId);
-      for (const other of siblings) {
-        for (const cookie of parsed2) other.cookies = applyCookie(other.cookies, cookie);
-      }
-      for (const { cookie, remove } of parsed2) {
-        if (!remove) this.leaked.set(cookieKey(cookie), cookie.value);
-      }
-      await this.persist();
-      for (const other of siblings) await this.syncPageCookies({ tabId: other.tabId }, other);
-      void chrome.tabs.sendMessage(tabId, { type: "private:check" }).catch(() => void 0);
-    });
-  }
-  /** Account cookies must not stay in the jar every Incognito tab shares. Only removes values we saw arrive. */
-  async scrub(storeId) {
-    if (this.leaked.size === 0) return;
-    for (const c of await chrome.cookies.getAll({ domain: CLAUDE_HOST, storeId })) {
-      const key = cookieKey(c);
-      if (this.leaked.get(key) !== c.value) continue;
-      const url = `${new URL(CLAUDE_ORIGIN).protocol}//${c.domain.replace(/^\./, "")}${c.path}`;
-      await chrome.cookies.remove({ url, name: c.name, storeId });
-      this.leaked.delete(key);
-    }
-  }
-  async updatePageCookie(tabId, raw) {
-    await this.queue(async () => {
-      const map = await this.load();
-      const container = map[String(tabId)];
-      if (!container) return;
-      const tab = await chrome.tabs.get(tabId).catch(() => void 0);
-      if (!tab?.url) return;
-      const parsed2 = parseSetCookie(raw, tab.url, this.deps.now());
-      if (!parsed2) return;
-      parsed2.cookie.httpOnly = false;
-      container.cookies = applyCookie(container.cookies, parsed2);
-      await this.persist();
-      await this.syncPageCookies({ tabId }, container);
-      void chrome.tabs.sendMessage(tabId, { type: "private:check" }).catch(() => void 0);
-    });
-  }
-  async report(tabId, holder) {
-    return this.queue(async () => {
-      const map = await this.load();
-      const container = map[String(tabId)];
-      if (!container) return null;
-      const account = await this.deps.store.get(container.accountId);
-      if (!account) return "mismatch";
-      if (holder === container.accountId) {
-        const accountSession = sessionValue(account.cookies);
-        const baseSession = sessionValue(container.baseCookies);
-        const workingSession = sessionValue(container.cookies);
-        const newerSavedSession = account.savedAt > container.baseSavedAt && accountSession !== baseSession && accountSession !== workingSession;
-        if (!newerSavedSession && JSON.stringify(container.cookies) !== JSON.stringify(container.baseCookies)) {
-          await this.deps.store.setCookies(container.accountId, cloneCookies(container.cookies), this.deps.now());
-          const renewed = container.cookies.find((c) => c.name === SESSION_COOKIE);
-          if (renewed && renewed.value !== baseSession && sessionValue(await this.deps.jar.snapshot()) === baseSession) {
-            await this.deps.jar.restore([renewed], this.deps.now());
-          }
-        }
-        const latest = await this.deps.store.get(container.accountId);
-        if (!newerSavedSession) {
-          container.baseCookies = cloneCookies(container.cookies);
-          container.baseSavedAt = latest?.savedAt ?? this.deps.now();
-        } else if (latest) {
-          container.cookies = cloneCookies(latest.cookies);
-          container.baseCookies = cloneCookies(latest.cookies);
-          container.baseSavedAt = latest.savedAt;
-          await this.syncPageCookies({ tabId }, container);
-        }
-        await this.persist();
-        return null;
-      }
-      if (holder === null) {
-        const sameSavedSession = sessionValue(account.cookies) === sessionValue(container.baseCookies);
-        if (account.savedAt <= container.baseSavedAt || sameSavedSession) await this.deps.store.setStatus(container.accountId, "signedOut");
-        return "signedOut";
-      }
-      const savedIsNewer = account.savedAt > container.baseSavedAt && sessionValue(account.cookies) !== sessionValue(container.baseCookies);
-      container.cookies = cloneCookies(savedIsNewer ? account.cookies : container.baseCookies);
-      container.baseCookies = cloneCookies(container.cookies);
-      container.baseSavedAt = savedIsNewer ? account.savedAt : container.baseSavedAt;
-      await this.persist();
-      await this.syncPageCookies({ tabId }, container);
-      await chrome.tabs.reload(tabId).catch(() => void 0);
-      return "mismatch";
-    });
-  }
-  async remove(tabId) {
-    await this.queue(async () => {
-      const map = await this.load();
-      if (!map[String(tabId)]) return;
-      delete map[String(tabId)];
-      await this.persist();
-    });
-  }
-  async failClosed(tabId) {
-    await this.remove(tabId);
-    await chrome.tabs.remove(tabId).catch(() => void 0);
-  }
-  async open(accountId) {
-    this.ensureListeners();
-    await this.queue(async () => {
-      const allowed = await chrome.extension.isAllowedIncognitoAccess();
-      if (!allowed) throw new Error("First turn on \u201CAllow in Incognito\u201D on this extension\u2019s Details page.");
-      await saveCurrentSession(this.deps).catch(() => void 0);
-      const account = await this.deps.store.get(accountId);
-      if (!account || !hasLiveSession(account.cookies, this.deps.now())) throw new Error("That account is signed out \u2014 sign in again.");
-      const windows = await chrome.windows.getAll({ windowTypes: ["normal"] });
-      const existing = windows.find((w) => w.incognito && w.id !== void 0);
-      let tabId;
-      let windowId;
-      if (existing?.id !== void 0) {
-        const tab = await chrome.tabs.create({ windowId: existing.id, url: "about:blank", active: true });
-        if (tab.id === void 0) throw new Error("Chrome did not create the Incognito tab.");
-        tabId = tab.id;
-        windowId = existing.id;
-      } else {
-        const win = await chrome.windows.create({ incognito: true, url: "about:blank" });
-        const tab = win?.tabs?.[0];
-        if (win?.id === void 0 || tab?.id === void 0) throw new Error("Chrome did not create the Incognito window.");
-        tabId = tab.id;
-        windowId = win.id;
-      }
-      try {
-        const container = {
-          tabId,
-          windowId,
-          accountId,
-          storeId: await this.storeIdForTab(tabId),
-          cookies: cloneCookies(account.cookies),
-          baseCookies: cloneCookies(account.cookies),
-          baseSavedAt: account.savedAt
-        };
-        const map = await this.load();
-        map[String(tabId)] = container;
-        await this.persist();
-        await this.attach(tabId, container);
-        await chrome.tabs.update(tabId, { url: loginUrl().replace(/\/login$/, "/new") });
-      } catch (error) {
-        await this.remove(tabId);
-        await chrome.tabs.remove(tabId).catch(() => void 0);
-        throw error;
-      }
-    });
-  }
-  async rehydrate() {
-    this.ensureListeners();
-    await this.queue(async () => {
-      const map = await this.load();
-      for (const [key, container] of Object.entries(map)) {
-        const tabId = Number(key);
-        const tab = await chrome.tabs.get(tabId).catch(() => void 0);
-        if (!tab || !tab.incognito || !tab.url?.startsWith(CLAUDE_ORIGIN + "/")) {
-          delete map[key];
-          continue;
-        }
-        try {
-          await this.attach(tabId, container);
-        } catch {
-          delete map[key];
-          await chrome.tabs.remove(tabId).catch(() => void 0);
-        }
-      }
-      await this.persist();
-    });
-  }
-  async closeAccount(accountId) {
-    await this.queue(async () => {
-      const map = await this.load();
-      const tabIds = Object.values(map).filter((container) => container.accountId === accountId).map((container) => container.tabId);
-      for (const tabId of tabIds) delete map[String(tabId)];
-      await this.persist();
-      await Promise.allSettled(tabIds.map((tabId) => chrome.tabs.remove(tabId)));
-    });
-  }
-  async tracked(tabId) {
-    const map = await this.load();
-    return map[String(tabId)] !== void 0;
-  }
-  async accountForTab(tabId) {
-    return (await this.load())[String(tabId)]?.accountId ?? null;
-  }
-  async accountIds() {
-    const map = await this.load();
-    return [...new Set(Object.values(map).map((c) => c.accountId))];
-  }
-  idle() {
-    return this.queue(async () => void 0);
-  }
-  reportLogin(tabId, holder) {
-    return this.report(tabId, holder);
-  }
-  pageCookie(tabId, raw) {
-    return this.updatePageCookie(tabId, raw);
-  }
-};
-var managers = /* @__PURE__ */ new WeakMap();
-var activeManager = null;
-var getManager = (deps) => {
-  let manager = managers.get(deps);
-  if (!manager) {
-    manager = new PrivateTabManager(deps);
-    managers.set(deps, manager);
-  }
-  activeManager = manager;
-  return manager;
-};
-var openPrivate = (deps, accountId) => getManager(deps).open(accountId);
-var privateIdle = () => activeManager?.idle() ?? Promise.resolve();
-var privateTracked = (tabId) => activeManager?.tracked(tabId) ?? Promise.resolve(false);
-var privateCloseAccount = (deps, accountId) => getManager(deps).closeAccount(accountId);
-var privateAccountIds = () => activeManager?.accountIds() ?? Promise.resolve([]);
-var privateAccountForTab = (tabId) => activeManager?.accountForTab(tabId) ?? Promise.resolve(null);
-var privateReport = (deps, tabId, holder) => getManager(deps).reportLogin(tabId, holder);
-var privatePageCookie = (tabId, raw) => activeManager?.pageCookie(tabId, raw) ?? Promise.resolve();
-var rehydratePrivateTabs = (deps) => getManager(deps).rehydrate();
+  if (sessionOf(await deps.jar.snapshot())?.value === oldKey) await deps.jar.restore([session], deps.now());
+}
+async function onPrivateCookieChanged(info) {
+  if (info.removed || info.cookie.name !== SESSION_COOKIE) return;
+  if (info.cookie.storeId !== (await read())?.storeId) return;
+  const push = { type: "private:check" };
+  await Promise.allSettled((await privateClaudeTabIds()).map((id) => chrome.tabs.sendMessage(id, push)));
+}
+var onWindowRemoved = () => serial(async () => {
+  if ((await chrome.windows.getAll()).every((w) => !w.incognito)) await chrome.storage.session.remove(KEY);
+});
 
 // src/shared/resourceKey.ts
 var UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
@@ -2114,7 +1612,6 @@ var REQUEST_TYPES = {
   "prefs:update": true,
   "private:open": true,
   "private:hello": true,
-  "private:cookie": true,
   "backup:export": true,
   "backup:import": true,
   "usage:getAll": true,
@@ -2137,7 +1634,6 @@ var PAGE_REQUESTS = /* @__PURE__ */ new Set([
   "addAccount:start",
   "rescue:openAs",
   "private:hello",
-  "private:cookie",
   "private:report",
   "usage:cooldown",
   "usage:resetWindow"
@@ -2159,7 +1655,7 @@ async function buildUiState(deps) {
     const snap = all[a.id];
     if (snap) usage2[a.id] = snap;
   }
-  const privateIds = await deps.privateAccountIds?.() ?? [];
+  const privateId = await deps.privateAccount?.();
   const [activity, activityDigest, serviceHealth2] = await Promise.all([
     deps.tracker.getAllSummaries(),
     deps.tracker.digest(accounts.length),
@@ -2170,7 +1666,7 @@ async function buildUiState(deps) {
   const lastBackupAccountIds = (await deps.area.get(LAST_BACKUP_ACCOUNT_IDS_KEY))[LAST_BACKUP_ACCOUNT_IDS_KEY];
   const backupNeedsUpdate = Array.isArray(lastBackupAccountIds) && accounts.some((account) => !lastBackupAccountIds.includes(account.id));
   return {
-    ...privateIds.length ? { privateIds } : {},
+    ...privateId ? { privateId } : {},
     activity,
     activityDigest,
     serviceHealth: serviceHealth2,
@@ -2253,7 +1749,6 @@ function createRouter(deps) {
         });
       case "account:remove":
         return mutate(async () => {
-          await deps.privateCloseAccount?.(req.accountId);
           await deps.store.remove(req.accountId);
           await deps.usage.forget(req.accountId);
           await deps.tracker.forget(req.accountId);
@@ -2271,24 +1766,15 @@ function createRouter(deps) {
         await deps.openPrivate?.(req.accountId);
         return ok(null);
       case "private:hello":
-        return ok(sender.tab?.id === void 0 ? false : await deps.privateTracked?.(sender.tab.id) ?? false);
-      case "private:cookie":
-        if (!sender.tab?.incognito || sender.tab.id === void 0 || typeof req.raw !== "string") return fail("Only a tracked Incognito tab can update its virtual cookies");
-        await deps.privatePageCookie?.(sender.tab.id, req.raw);
-        return ok(null);
+        return ok(sender.tab?.incognito ? await deps.privateTracked?.() ?? false : false);
       case "private:report": {
         if (!sender.tab?.incognito || sender.tab.id === void 0) return fail("Only a private tab can report its login");
         await deps.switcher.idle();
-        const result = await deps.privateReport?.(sender.tab.id, req.accountId);
-        if (result === "signedOut") {
-          deps.setError?.("That saved account session is no longer accepted \u2014 sign in again.");
-          await deps.broadcast();
-        } else if (result === "mismatch") {
-          deps.setError?.("A private tab tried to sign into a different account. Its saved account session was restored.");
+        if (await deps.privateReport?.(sender.tab.id, req.accountId) === "signedOut") {
+          deps.setError?.("That account is signed out \u2014 sign in again.");
           await deps.broadcast();
         }
-        const containerAccountId = await deps.privateAccountForTab?.(sender.tab.id);
-        return ok((containerAccountId ? (await deps.store.get(containerAccountId))?.color : null) ?? null);
+        return ok((req.accountId ? (await deps.store.get(req.accountId))?.color : null) ?? null);
       }
       case "backup:export":
         return ok(await seal(await deps.store.list(), req.passphrase));
@@ -2492,12 +1978,9 @@ var routerDeps = {
   broadcast,
   openPrivate: (id) => openPrivate(switchDeps, id),
   privateIdle,
-  privateAccountIds,
-  privateAccountForTab,
+  privateAccount: privateAccountId,
   privateTracked,
-  privateCloseAccount: (id) => privateCloseAccount(switchDeps, id),
   privateReport: (tabId, accountId) => privateReport(switchDeps, tabId, accountId),
-  privatePageCookie,
   setError: (message2) => lastError = message2,
   lastSwitch: () => lastSwitch,
   lastError: () => lastError
@@ -2513,6 +1996,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 chrome.cookies.onChanged.addListener((info) => {
   void addFlow.onCookieChanged(info).catch(() => console.warn("Could not check the new claude.ai login"));
+  void onPrivateCookieChanged(info).catch(() => console.warn("Could not check the private login"));
+});
+chrome.windows.onRemoved.addListener(() => {
+  void onWindowRemoved().catch(() => console.warn("Could not check the private windows"));
 });
 var isClaudeUrl = (value) => {
   if (!value) return false;
@@ -2654,4 +2141,3 @@ chrome.runtime.onInstalled.addListener((details = { reason: "install" }) => {
   void handleInstalled(details).then(broadcast).catch(() => console.warn("Could not finish extension migrations"));
   void refreshForegroundActivity().catch(() => void 0);
 });
-void rehydratePrivateTabs(switchDeps).catch(() => console.warn("Could not initialize private Claude tabs"));

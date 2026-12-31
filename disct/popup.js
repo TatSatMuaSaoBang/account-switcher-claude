@@ -8,35 +8,6 @@
     return reply.data;
   }
 
-  // src/popup/hover.ts
-  function installHoverCard(root, current) {
-    const doc = root.ownerDocument;
-    const card = doc.createElement("div");
-    card.className = "hovercard";
-    card.setAttribute("role", "tooltip");
-    doc.body.appendChild(card);
-    const hide = () => card.classList.remove("on");
-    const line = (tag, text, className = "") => Object.assign(doc.createElement(tag), { textContent: text, className });
-    const show = (e) => {
-      const el = e.target.closest(".card");
-      const id = el?.querySelector(".row")?.dataset.id;
-      const a = current().accounts.find((x) => x.id === id);
-      if (!el || !a) return hide();
-      card.replaceChildren(line("b", a.label), line("small", `${a.email} (${a.plan})`), line("p", a.note || "No note yet. Add one in Manage.", a.note ? "" : "none"));
-      const r = el.getBoundingClientRect();
-      const below = r.bottom + 6;
-      const fits = below + card.offsetHeight <= doc.defaultView.innerHeight;
-      card.style.top = `${fits ? below : Math.max(4, r.top - card.offsetHeight - 6)}px`;
-      card.style.left = `${r.left + 40}px`;
-      card.classList.add("on");
-    };
-    root.addEventListener("mouseover", show);
-    root.addEventListener("focusin", show);
-    root.addEventListener("mouseleave", hide);
-    root.addEventListener("focusout", hide);
-    root.addEventListener("click", hide);
-  }
-
   // src/shared/types.ts
   var ACCOUNT_COLORS = ["#c96442", "#7d8b4e", "#5b7aa6", "#8e5a8a", "#b0893e", "#4f8f87"];
 
@@ -105,9 +76,6 @@
     }
     const d = new Date(t);
     return `${DAYS[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
-  function resetTitle(limits2, now) {
-    return limits2.map((l) => ({ l, when: formatReset(l.resetsAt, now) })).filter((x) => x.when).map((x) => `${x.l.label} resets ${x.when}`).join(" \xB7 ");
   }
 
   // src/background/sortAccounts.ts
@@ -199,7 +167,7 @@
     const list = s.usage[a.id]?.limits.slice(0, 3) ?? [];
     const stale = a.id !== s.activeId;
     if (!list.length) return "";
-    return `<div class="limits usage${stale ? " stale" : ""}" title="${esc(resetTitle(s.usage[a.id].limits, now))}">${list.map((l) => {
+    return `<div class="limits usage${stale ? " stale" : ""}">${list.map((l) => {
       const p = Math.round(l.percent);
       const reset = formatReset(l.resetsAt, now);
       return `<div class="u ${levelOf(l.percent)}"><span>${esc(l.label)} limit: ${p}% used</span><span class="line">${meter(p)} ${p}%${reset ? ` \xB7 ${esc(reset)}` : ""}</span></div>`;
@@ -217,8 +185,8 @@
     <div class="row acct${active ? " active" : ""}" data-action="${action}" data-id="${id}">
       <span class="av ${signedOut ? "off" : active ? "on" : ""}">${avatarHtml(a.label, a.color, a.avatar)}</span>
       <div class="body">
-        <div class="name"><span class="label">${esc(a.label)}</span><span class="badge">${esc(a.plan)}</span>${s.privateIds?.includes(a.id) ? `<span class="pvt">In private</span>` : ""}<span class="grow"></span>${accountRowParts(a, i, s).right}
-          ${signedOut ? "" : `<button class="btn pin" data-action="pin" data-id="${id}" title="${pinned ? "Unpin account" : "Pin account"}">${pinned ? "\u2605" : "\u2606"}</button><button class="btn private" data-action="private" data-id="${id}" title="Open in a private tab">Private</button>`}</div>
+        <div class="name"><span class="label">${esc(a.label)}</span><span class="badge">${esc(a.plan)}</span>${s.privateId === a.id ? `<span class="pvt">In private</span>` : ""}<span class="grow"></span>${accountRowParts(a, i, s).right}
+          ${signedOut ? "" : `<button class="btn pin" data-action="pin" data-id="${id}" title="${pinned ? "Unpin account" : "Pin account"}">${pinned ? "\u2605" : "\u2606"}</button><button class="btn private" data-action="private" data-id="${id}" title="Open in Incognito">Private</button>`}</div>
         <div class="sub">${accountRowParts(a, i, s).sub} \xB7 ${esc(when)}</div>
         ${signedOut ? "" : limits(a, s, now)}${a.note ? `<div class="memo">${esc(a.note)}</div>` : ""}
         <div class="acts"><button class="btn" data-action="${action}" data-id="${id}">${signedOut ? "Sign in" : "\u21C4 Switch"}</button><button class="btn" data-action="manage">\u270E Edit</button></div>
@@ -282,12 +250,12 @@
       const isActive = a.id === s.activeId;
       const pinned = s.activity?.[a.id]?.pinned ?? false;
       const usageMeta = s.activity?.[a.id];
-      return `<div class="mrow" data-row="${esc(a.id)}"><button class="avatar-btn" draggable="true" data-action="color" data-id="${esc(a.id)}" title="Change colour">${avatarHtml(a.label, a.color, a.avatar)}</button><input class="input slim" data-action="rename" data-id="${esc(a.id)}" value="${esc(a.label)}" maxlength="32" aria-label="Label for ${esc(a.email)}"><button class="btn ghost" data-action="pin" data-id="${esc(a.id)}">${pinned ? "\u2605 Pinned" : "\u2606 Pin"}</button>${a.avatar ? `<button class="btn ghost" data-action="noavatar" data-id="${esc(a.id)}">No photo</button>` : filePick("Photo", "avatar", a.id)}<button class="btn ghost icon" data-action="up" data-id="${esc(a.id)}" aria-label="Move up"${i === 0 ? " disabled" : ""}>\u2191</button><button class="btn ghost icon" data-action="down" data-id="${esc(a.id)}" aria-label="Move down"${i === s.accounts.length - 1 ? " disabled" : ""}>\u2193</button><button class="btn ghost danger" data-action="remove" data-id="${esc(a.id)}"${isActive ? ' disabled title="Switch to another account first"' : ""}>${v.confirmRemoveId === a.id ? "Confirm" : "Remove"}</button><input class="input slim mnote" data-action="note" data-id="${esc(a.id)}" value="${esc(a.note ?? "")}" maxlength="200" placeholder="Note shown on hover" aria-label="Note for ${esc(a.email)}"><input class="input slim mnote" data-action="defaultUrl" data-id="${esc(a.id)}" value="${esc(usageMeta?.defaultUrl ?? "")}" placeholder="Default Claude project URL (optional)" aria-label="Default Claude project URL for ${esc(a.email)}">${`<input class="input slim mnote" data-action="tags" data-id="${esc(a.id)}" value="${esc((usageMeta?.tags ?? []).join(", "))}" placeholder="Tags: Coding, Writing\u2026" aria-label="Tags for ${esc(a.email)}"><input class="input slim mnote" type="number" min="1" max="1440" data-action="dailyLimit" data-id="${esc(a.id)}" value="${usageMeta?.dailyLimitMs ? Math.round(usageMeta.dailyLimitMs / 6e4) : ""}" placeholder="Daily soft cap (minutes)" aria-label="Daily soft cap in minutes">`}${a.expiresAt && a.expiresAt - Date.now() < 48 * 60 * 6e4 ? `<span class="mnote err">Session expires in less than 48 hours.</span>` : ""}</div>`;
+      return `<div class="mrow" data-row="${esc(a.id)}"><button class="avatar-btn" draggable="true" data-action="color" data-id="${esc(a.id)}" title="Change colour">${avatarHtml(a.label, a.color, a.avatar)}</button><input class="input slim" data-action="rename" data-id="${esc(a.id)}" value="${esc(a.label)}" maxlength="32" aria-label="Label for ${esc(a.email)}"><button class="btn ghost" data-action="pin" data-id="${esc(a.id)}">${pinned ? "\u2605 Pinned" : "\u2606 Pin"}</button>${a.avatar ? `<button class="btn ghost" data-action="noavatar" data-id="${esc(a.id)}">No photo</button>` : filePick("Photo", "avatar", a.id)}<button class="btn ghost icon" data-action="up" data-id="${esc(a.id)}" aria-label="Move up"${i === 0 ? " disabled" : ""}>\u2191</button><button class="btn ghost icon" data-action="down" data-id="${esc(a.id)}" aria-label="Move down"${i === s.accounts.length - 1 ? " disabled" : ""}>\u2193</button><button class="btn ghost danger" data-action="remove" data-id="${esc(a.id)}"${isActive ? ' disabled title="Switch to another account first"' : ""}>${v.confirmRemoveId === a.id ? "Confirm" : "Remove"}</button><input class="input slim mnote" data-action="note" data-id="${esc(a.id)}" value="${esc(a.note ?? "")}" maxlength="200" placeholder="Note shown on the account" aria-label="Note for ${esc(a.email)}"><input class="input slim mnote" data-action="defaultUrl" data-id="${esc(a.id)}" value="${esc(usageMeta?.defaultUrl ?? "")}" placeholder="Default Claude project URL (optional)" aria-label="Default Claude project URL for ${esc(a.email)}">${`<input class="input slim mnote" data-action="tags" data-id="${esc(a.id)}" value="${esc((usageMeta?.tags ?? []).join(", "))}" placeholder="Tags: Coding, Writing\u2026" aria-label="Tags for ${esc(a.email)}"><input class="input slim mnote" type="number" min="1" max="1440" data-action="dailyLimit" data-id="${esc(a.id)}" value="${usageMeta?.dailyLimitMs ? Math.round(usageMeta.dailyLimitMs / 6e4) : ""}" placeholder="Daily soft cap (minutes)" aria-label="Daily soft cap in minutes">`}${a.expiresAt && a.expiresAt - Date.now() < 48 * 60 * 6e4 ? `<span class="mnote err">Session expires in less than 48 hours.</span>` : ""}</div>`;
     }).join("");
     const seg = (pref, options, current) => `<div class="seg" role="group" aria-label="${pref}">${options.map(([value, text]) => `<button data-action="pref" data-pref="${pref}" data-value="${value}" aria-pressed="${value === current}">${text}</button>`).join("")}</div>`;
     const toggle = (pref, label) => `<div class="prefrow"><span>${label}</span><button class="switch" role="switch" data-action="toggle" data-pref="${pref}" aria-checked="${!!s.prefs[pref]}" aria-label="${label}"></button></div>`;
     const backupAt = s.prefs.lastBackupAt ? new Date(s.prefs.lastBackupAt).toLocaleString() : "Never";
-    return `${head("Manage", true)}<div class="pane">${rows || `<p class="muted">No accounts yet.</p>`}</div><hr class="divider"><div class="pane prefs"><div class="prefrow"><span>Theme</span>${seg("theme", [["system", "system"], ["dark", "dark"], ["light", "light"]], s.prefs.theme)}</div><div class="prefrow"><span>Scene</span>${seg("scene", [["aurora", "aurora"], ["sunset", "sunset"], ["ocean", "ocean"], ["forest", "forest"]], s.prefs.scene ?? "aurora")}</div><div class="prefrow"><span>Switch nudge</span>${seg("nudgeAt", [["0", "off"], ["70", "70%"], ["80", "80%"], ["90", "90%"]], String(s.prefs.nudgeAt ?? 80))}</div><div class="prefrow"><span>Style</span>${seg("style", [["app", "Claude"], ["cli", "CLI"]], s.prefs.style)}</div>${toggle("inPageSwitcher", "Switcher on claude.ai")}${toggle("badge", "Usage badge on the toolbar icon")}${toggle("compact", "Compact list")}${toggle("privacyMode", "Streamer / privacy mode")}<div class="prefrow"><span>Background</span><span>${filePick("Choose picture", "background")}${s.prefs.background ? `<button class="btn ghost" data-action="nobg">Reset</button>` : ""}</span></div>${s.prefs.background ? ["blur", "dim"].map((k) => `<div class="prefrow"><span>Wallpaper ${k}</span><input type="range" data-action="${k}" min="0" max="${k === "blur" ? 20 : 80}" value="${s.prefs[k] ?? 0}" aria-label="Wallpaper ${k}"></div>`).join("") : ""}
+    return `${head("Manage", true)}<div class="pane">${rows || `<p class="muted">No accounts yet.</p>`}</div><hr class="divider"><div class="pane prefs"><div class="prefrow"><span>Theme</span>${seg("theme", [["system", "system"], ["dark", "dark"], ["light", "light"]], s.prefs.theme)}</div><div class="prefrow"><span>Switch nudge</span>${seg("nudgeAt", [["0", "off"], ["70", "70%"], ["80", "80%"], ["90", "90%"]], String(s.prefs.nudgeAt ?? 80))}</div><div class="prefrow"><span>Style</span>${seg("style", [["app", "Claude"], ["cli", "CLI"]], s.prefs.style)}</div>${toggle("inPageSwitcher", "Switcher on claude.ai")}${toggle("badge", "Usage badge on the toolbar icon")}${toggle("compact", "Compact list")}${toggle("privacyMode", "Streamer / privacy mode")}<div class="prefrow"><span>Background</span><span>${filePick("Choose picture", "background")}${s.prefs.background ? `<button class="btn ghost" data-action="nobg">Reset</button>` : ""}</span></div>${s.prefs.background ? ["blur", "dim"].map((k) => `<div class="prefrow"><span>Wallpaper ${k}</span><input type="range" data-action="${k}" min="0" max="${k === "blur" ? 20 : 80}" value="${s.prefs[k] ?? 0}" aria-label="Wallpaper ${k}"></div>`).join("") : ""}
     <hr class="divider"><p class="muted note">Encrypted full backup \xB7 last backup: ${esc(backupAt)}</p>
     <div class="backup-actions"><input class="input slim" type="password" id="pass" placeholder="Backup passphrase (8+ chars)" aria-label="Backup passphrase"><button class="btn ghost" data-action="exportFull">Export full</button><label class="btn ghost filebtn">Import full<input type="file" data-action="importFull" accept=".json,.backup,application/json"></label></div>
     <div class="backup-actions"><button class="btn ghost" data-action="exportCsv">Export CSV</button><button class="btn ghost" data-action="updateCheck">Check updates</button>${s.preUpdateBackupAvailable ? '<button class="btn ghost danger" data-action="rollback">Restore pre-update snapshot</button>' : ""}</div>
@@ -634,7 +602,6 @@
       return;
     }
     const app = mount(root, (req) => sendToBackground(req), initial);
-    installHoverCard(root, app.current);
     document.documentElement.classList.add("intro");
     setTimeout(() => document.documentElement.classList.remove("intro"), 700);
     if (location.hash === "#manage") {

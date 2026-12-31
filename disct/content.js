@@ -118,7 +118,7 @@
 @media (prefers-color-scheme: dark) { :host { --cas-bg: #262624; --cas-surface: #1f1e1d; --cas-surface-2: #30302e;
   --cas-border: rgba(222,220,209,.14); --cas-text: #faf9f5; --cas-muted: #9c9a92; --cas-claude: #d97757; --cas-err: #ff6b80; } }
 [hidden] { display: none !important; }
-.cas-switch, .cas-quick-dock { position: fixed; z-index: 2147483646; color: var(--cas-text); font: inherit; }
+.cas-switch { position: fixed; z-index: 2147483646; color: var(--cas-text); font: inherit; }
 .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border-radius: 14px;
   border: 0.5px solid var(--cas-border); background: var(--cas-surface); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .pill:hover { background: var(--cas-surface-2); }
@@ -132,6 +132,7 @@
 .item:hover { background: var(--cas-surface-2); }
 .item .email { display: block; color: var(--cas-muted); font-size: 11px; }
 .item .err { display: block; color: var(--cas-err); font-size: 11px; }
+.item .memo { display: block; color: var(--cas-muted); font-size: 11px; font-style: italic; overflow-wrap: anywhere; }
 .check { color: var(--cas-claude); }
 img.avatar { object-fit: cover; }
 .kbd { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10px; color: var(--cas-muted); }
@@ -345,7 +346,7 @@ img.avatar { object-fit: cover; }
       const items = s.accounts.map((a, i) => {
         const { sub, right } = accountRowParts(a, i, s);
         const action = a.status === "signedOut" ? "signin" : "switch";
-        return `<button class="item" role="menuitem"${a.note ? ` title="${esc(a.note)}"` : ""} data-action="${action}" data-id="${esc(a.id)}">${avatarHtml(a.label, a.color, a.avatar)}<span><span class="label">${esc(a.label)}</span>${sub}</span>${right}</button>`;
+        return `<button class="item" role="menuitem" data-action="${action}" data-id="${esc(a.id)}">${avatarHtml(a.label, a.color, a.avatar)}<span><span class="label">${esc(a.label)}</span>${sub}${a.note ? `<span class="memo">${esc(a.note)}</span>` : ""}</span>${right}</button>`;
       }).join("");
       const failure = error ? `<div class="hint err" role="alert">${esc(error)}</div>` : "";
       const scrolled = wrap.querySelector(".items")?.scrollTop ?? 0;
@@ -492,7 +493,7 @@ img.avatar { object-fit: cover; }
   }
   function createQuickDock(root, doc, send) {
     const host = doc.createElement("div");
-    host.className = "cas-quick-dock";
+    host.className = "cas-switch cas-quick-dock";
     root.appendChild(host);
     let state = null;
     let tab = "status";
@@ -815,12 +816,6 @@ img.avatar { object-fit: cover; }
 
   // src/content/privateReport.ts
   async function reportPrivateLogin() {
-    document.addEventListener("cas:cookie:set", (event) => {
-      const raw = event.detail?.raw;
-      if (typeof raw === "string") {
-        void sendToBackground({ type: "private:cookie", raw }).catch(() => console.warn("Could not update the private cookie"));
-      }
-    });
     const report = async () => {
       let accountId;
       try {
