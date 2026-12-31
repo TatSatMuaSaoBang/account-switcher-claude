@@ -19,3 +19,12 @@ chrome.runtime.onConnect.addListener((port) => {
     }
   });
 });
+
+// Offer a reload instead of forcing one, so an unsent draft is never thrown away.
+chrome.runtime.onMessage.addListener((m) => {
+  if (m?.cas !== "chat:stale" || !location.pathname.includes(m.id) || document.getElementById("cas-stale")) return;
+  const b = Object.assign(document.createElement("button"), { id: "cas-stale", textContent: "New reply from side chat · Refresh" });
+  b.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:8px 14px;border:0;border-radius:999px;transition:opacity .2s;background:#c96442;color:#fff;font:13px system-ui;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.3)";
+  b.onclick = () => location.reload();
+  document.body.appendChild(b);
+});

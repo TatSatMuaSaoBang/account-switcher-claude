@@ -77,16 +77,30 @@ const base = (org) => `/api/organizations/${org}/chat_conversations`;
 const conversation = async (org, id, inc) =>
   (await api(`${base(org)}/${id}?tree=True&rendering_mode=messages&render_all_tools=true&consistency=strong`, null, inc)).json();
 
+function filesOf(m) {
+  const names = [...(m.files_v2?.length ? m.files_v2 : m.files || []), ...(m.attachments || [])]
+    .map((f) => f.file_name || (f.file_kind === "image" ? "image" : f.file_type ? `pasted.${f.file_type.split("/").pop()}` : "file"));
+  for (const c of m.content || []) {
+    if (c.type !== "tool_use") continue;
+    const paths = c.name === "present_files" ? c.input?.filepaths || [] : c.name === "create_file" && c.input?.path?.includes("/outputs/") ? [c.input.path] : [];
+    names.push(...paths.map((p) => p.split("/").pop()));
+    if (c.name === "artifacts" && c.input?.title) names.push(c.input.title);
+  }
+  return [...new Set(names)];
+}
+
 // Messages form a tree (edits and retries branch), so walk up from the current leaf.
 function thread(conv) {
   const all = conv.chat_messages || [];
   const byId = new Map(all.map((m) => [m.uuid, m]));
   const path = [];
   for (let m = byId.get(conv.current_leaf_message_uuid); m && path.length < 20; m = byId.get(m.parent_message_uuid)) path.unshift(m);
-  return (path.length ? path : all.slice(-20)).map((m) => ({
-    who: m.sender === "human" ? "you" : "claude",
-    text: (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n\n") || m.text || "(non-text content)",
-  }));
+  return (path.length ? path : all.slice(-20)).map((m) => {
+    const files = filesOf(m);
+    const text = ((m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n\n") || m.text || "")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, alt) => `[image: ${alt || "untitled"}]`);
+    return { who: m.sender === "human" ? "you" : "claude", text: text || (files.length ? "" : "(non-text content)"), files };
+  });
 }
 
 async function load(pick, inc) {
@@ -138,6 +152,13 @@ async function send({ org, id, text, inc }, emit) {
     }
     if (done) break;
   }
+  // Files made during the reply only show up in the saved conversation.
+  try {
+    const last = thread(await conversation(org, id, inc)).at(-1);
+    if (last?.who === "claude" && last.files.length) emit({ type: "files", files: last.files });
+  } catch {} // the reply itself already arrived
+  // The open page doesn't notice messages sent from here, so tell tabs showing this chat.
+  for (const t of await claudeTabs(inc)) if (t.url?.includes(`/chat/${id}`)) chrome.tabs.sendMessage(t.id, { cas: "chat:stale", id }).catch(() => {});
   emit({ type: "done" });
 }
 

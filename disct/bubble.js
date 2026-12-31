@@ -11,19 +11,37 @@
   // src/content/chatPanel.ts
   var panel = null;
   var panelRoot = null;
+  var motion = [{ opacity: 0, transform: "translateY(40px) scale(.6)" }, { opacity: 1, transform: "none" }];
+  var ms = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160;
+  var showPanel = () => {
+    panel.getAnimations().forEach((a) => a.cancel());
+    panel.hidden = false;
+    panelRoot.querySelector(".cas-switch")?.setAttribute("data-panel", "");
+    placePanel();
+    panel.animate(motion, { duration: ms() * 2, easing: "cubic-bezier(.2,.9,.3,1.15)" });
+  };
+  var hidePanel = () => {
+    if (!panel || panel.hidden) return;
+    const el = panel;
+    panelRoot.querySelector(".cas-switch")?.removeAttribute("data-panel");
+    el.animate([...motion].reverse(), { duration: ms(), easing: "ease-in" }).finished.then(() => el.hidden = true).catch(() => void 0);
+  };
+  addEventListener("pointerdown", (e) => {
+    if (panel && !e.composedPath().includes(panelRoot.host)) hidePanel();
+  }, true);
   var placePanel = () => {
-    const w = Math.min(360, innerWidth - 16), h = Math.min(520, innerHeight - 16);
+    const w = Math.min(Math.max(400, innerWidth / 4), innerWidth - 16), h = Math.min(Math.max(560, innerHeight * .75), innerHeight - 16);
     const r = panelRoot.querySelector(".pill")?.getBoundingClientRect();
     const at = r && r.width ? r : { top: innerHeight - 90, bottom: innerHeight - 44, right: innerWidth - 20 };
     const fit = (v, max) => Math.max(8, Math.min(v, max - 8));
-    panel.style.cssText = `position:fixed;z-index:2147483647;border:0;border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.35);width:${w}px;height:${h}px;` + `left:${fit(at.right - w, innerWidth - w)}px;top:${fit(at.top > innerHeight / 2 ? at.top - h - 8 : at.bottom + 8, innerHeight - h)}px`;
+    panel.style.cssText = `transform-origin:bottom right;position:fixed;z-index:2147483647;border:1px solid rgba(128,128,128,.28);box-sizing:border-box;border-radius:20px;box-shadow:0 16px 40px rgba(0,0,0,.35);width:${w}px;height:${h}px;` + `left:${fit(at.right - w, innerWidth - w)}px;top:${fit(at.top > innerHeight / 2 ? at.top - h - 8 : at.bottom + 8, innerHeight - h)}px`;
   };
   function togglePanel(pick = "", incognito = chrome.extension?.inIncognitoContext) {
     if (!panelRoot || !chrome.runtime?.id) return;
     if (panel && !pick) {
-      panel.hidden = !panel.hidden;
-      if (!panel.hidden) {
-        placePanel();
+      if (!panel.hidden) hidePanel();
+      else {
+        showPanel();
         panel.contentWindow?.postMessage("cas-open", "*");
       }
       return;
@@ -32,7 +50,7 @@
     const frame = panel = document.createElement("iframe");
     frame.title = "Chat with Claude";
     panelRoot.appendChild(frame);
-    placePanel();
+    showPanel();
     const port = chrome.runtime.connect({ name: "cas-token" });
     port.onMessage.addListener(({ token }) => {
       frame.src = `${chrome.runtime.getURL("chat.html")}#${token}:${pick}:${incognito ? 1 : ""}`;
@@ -40,7 +58,7 @@
     });
   }
   addEventListener("message", (e) => {
-    if (panel && e.source === panel.contentWindow && e.data === "cas-close") panel.hidden = true;
+    if (panel && e.source === panel.contentWindow && e.data === "cas-close") hidePanel();
   });
 
   // src/content/bubbleClient.ts
@@ -121,6 +139,27 @@ img.avatar { object-fit: cover; }
 .nudge button { margin: 8px 6px 0 0; padding: 3px 10px; border-radius: 8px; border: 1px solid var(--cas-border); background: var(--cas-surface-2); color: inherit; font: inherit; cursor: pointer; }
 .pill, .menu, .banner { background: linear-gradient(140deg, rgba(95,168,211,.22), rgba(181,111,196,.2), rgba(242,140,120,.24)), color-mix(in srgb, var(--cas-bg) 74%, transparent); backdrop-filter: blur(20px) saturate(1.6); border: 1px solid rgba(255,255,255,.35); }
 
+.cas-switch:not(.cas-quick-dock) { width: 58px; }
+.cas-switch .pill:not(:disabled) { width: 58px; height: 58px; transition: transform .18s, box-shadow .18s; }
+.cas-switch .pill:not(:disabled):hover { transform: scale(1.08); box-shadow: 0 10px 28px rgba(181,111,196,.55); }
+.cas-switch .pill .avatar { width: 46px; height: 46px; font-size: 19px; }
+.quick { position: absolute; bottom: 58px; left: 0; padding: 0 0 10px; display: flex; flex-direction: column; gap: 8px; width: max-content; visibility: hidden; opacity: 0; transform: translateY(8px) scale(.95); transition: opacity .18s, transform .18s, visibility 0s .25s; }
+.cas-switch:hover .quick, .cas-switch:focus-within .quick, .cas-switch[data-pinned] .quick { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+.cas-switch:has(.menu:not([hidden])) .quick, .cas-switch:has(.done) .quick { display: none; }
+.quick button { height: 40px; padding: 0 18px; border-radius: 20px; border: 1px solid rgba(255,255,255,.35); color: var(--cas-text); font: 600 14px system-ui, sans-serif; cursor: pointer; box-shadow: 0 8px 20px rgba(0,0,0,.25); background: linear-gradient(140deg, rgba(95,168,211,.3), rgba(181,111,196,.28), rgba(242,140,120,.32)), var(--cas-bg); transition: transform .15s; }
+.quick button:hover { transform: translateY(-2px); }
+.cas-switch[data-open^="down"] .quick { top: 58px; bottom: auto; padding: 10px 0 0; }
+.cas-switch[data-open$="left"] .quick { left: auto; right: 0; }
+.cas-switch[data-open] .menu, .cas-switch[data-open] .done { bottom: 68px; }
+.cas-switch[data-open^="down"] .menu, .cas-switch[data-open^="down"] .done { top: 68px; bottom: auto; }
+.menu { min-width: 300px; padding: 6px; border-radius: 16px; animation: cas-pop .2s ease-out; }
+.menu .item { font-size: 14px; padding: 9px 10px; grid-template-columns: 30px 1fr auto; }
+.menu .item .avatar { width: 30px; height: 30px; font-size: 14px; }
+.menu .item .email { font-size: 12px; }
+@keyframes cas-pop { from { opacity: 0; transform: translateY(8px) scale(.96); } }
+@media (prefers-reduced-motion: reduce) { .quick, .menu, .pill, .quick button { transition: none !important; animation: none !important; } }
+.cas-switch[data-panel] .quick { display: none; }
+.cas-switch[data-panel] .pill:hover::before, .cas-switch[data-pinned] .pill:hover::before, .pill[aria-expanded="true"]:hover::before { content: "\\00d7"; position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; font-size: 30px; }
 .cas-quick-dock { right: 18px; bottom: 20px; z-index: 2147483647; color: var(--cas-text); font: inherit; }
 .cas-dock-fab { width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--cas-border); background: var(--cas-bg); color: var(--cas-text); box-shadow: 0 8px 24px rgba(0,0,0,.28); cursor: pointer; font-size: 19px; }
 .cas-dock-window { position: absolute; right: 0; bottom: 52px; width: min(340px, calc(100vw - 28px)); max-height: min(500px, calc(100vh - 100px)); overflow: auto; box-sizing: border-box; border: 1px solid var(--cas-border); border-radius: 14px; padding: 10px; background: var(--cas-bg); color: var(--cas-text); box-shadow: 0 16px 40px rgba(0,0,0,.32); backdrop-filter: blur(20px); }
@@ -148,6 +187,27 @@ img.avatar { object-fit: cover; }
 .cas-dock-fab::after { content: ""; position: absolute; width: 9px; height: 9px; right: 1px; bottom: 1px; border-radius: 50%; border: 2px solid var(--cas-bg); background: #2ca66b; }
 .cas-dock-fab[data-health="caution"]::after { background: #d28a30; }
 .cas-dock-fab[data-health="pause"]::after { background: #cb3f54; box-shadow: 0 0 0 3px rgba(203,63,84,.16); }
+
+:root,:host{--spring:cubic-bezier(.32,1.35,.5,1);--out:cubic-bezier(.16,1,.3,1)}
+button,select{transition:transform .2s var(--spring),background-color .16s,opacity .16s,box-shadow .2s}
+button:active:not(:disabled){transform:scale(.95)}
+:focus-visible{outline:2px solid #d97757;outline-offset:2px}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+.pill,.menu,.banner,.done,.cas-switch .quick button,.cas-dock-window,.nudge{background:color-mix(in srgb,var(--cas-bg) 82%,transparent);backdrop-filter:blur(28px) saturate(1.8);border:1px solid var(--cas-border);box-shadow:0 1px 2px rgba(0,0,0,.12),0 18px 48px rgba(0,0,0,.24);font-family:system-ui,sans-serif}
+.cas-switch .pill:not(:disabled):hover{box-shadow:0 14px 34px rgba(0,0,0,.34)}
+.menu{animation:rise .32s var(--out);border-radius:18px}
+.menu .item{border-radius:12px;animation:rise .36s var(--out) backwards}
+.menu .item:nth-child(2){animation-delay:30ms}.menu .item:nth-child(3){animation-delay:60ms}.menu .item:nth-child(4){animation-delay:90ms}.menu .item:nth-child(n+5){animation-delay:120ms}
+.menu .item:hover{background:color-mix(in srgb,var(--cas-text) 8%,transparent)}
+.done,.banner .actions,.nudge{animation:rise .36s var(--out)}
+.cas-switch .quick{transition:opacity .2s,transform .32s var(--spring),visibility 0s .25s}
+.cas-dock-window{animation:rise .3s var(--out);border-radius:18px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.menu,.done,.cas-dock-window,.cas-switch .quick button{background:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22160%22 height=%2244%22%3E%3Cpath d=%22M0 22Q40 4 80 22T160 22V44H0Z%22 fill=%22%232ba8a0%22 fill-opacity=%22.22%22/%3E%3Cpath d=%22M0 32Q40 20 80 32T160 32V44H0Z%22 fill=%22%234aa8d8%22 fill-opacity=%22.28%22/%3E%3C/svg%3E') repeat-x 0 100%,color-mix(in srgb,#2ba8a0 9%,var(--cas-bg));border-radius:24px;animation:cas-tide 7s linear infinite}
+.cas-switch .pill:not(:disabled){background:radial-gradient(circle at 32% 26%,#d8f6f2,#4aa8d8 45%,#1f8f8a);border:2px solid rgba(255,255,255,.6);animation:cas-ripple 3.2s ease-out infinite}
+@keyframes cas-tide{to{background-position:160px 100%,0 0}}
+@keyframes cas-ripple{0%{box-shadow:0 0 0 0 rgba(74,168,216,.6),0 8px 22px rgba(10,60,70,.35)}70%,100%{box-shadow:0 0 0 16px rgba(74,168,216,0),0 8px 22px rgba(10,60,70,.35)}}
+@media (prefers-reduced-motion:reduce){.menu,.done,.cas-dock-window,.quick button,.pill{animation:none!important}}
 `;
 
   // src/content/host.ts
@@ -213,7 +273,7 @@ img.avatar { object-fit: cover; }
   }
 
   // src/content/switcherUi.ts
-  var SIZE = 46;
+  var SIZE = 58;
   function createSwitcher(root, doc, send, options = {}) {
     const { extras, elsewhere, incognito } = options;
     const win = doc.defaultView;
@@ -223,6 +283,7 @@ img.avatar { object-fit: cover; }
     root.appendChild(wrap);
     let state = null;
     let open = false;
+    let pinned = false;
     let error = null;
     let unavailable = null;
     let bubble = { pos: null, hidden: false, done: null };
@@ -259,6 +320,7 @@ img.avatar { object-fit: cover; }
         return;
       }
       wrap.hidden = false;
+      wrap.toggleAttribute("data-pinned", pinned);
       const s = state;
       const active = s.accounts.find((a) => a.id === (incognito ? s.privateId : s.activeId));
       const items = (incognito ? [] : s.accounts).map((a, i) => {
@@ -274,15 +336,17 @@ img.avatar { object-fit: cover; }
       const name = active?.label ?? "Accounts";
       const alert = done && !open ? `<div class="done" role="status"><span>Claude has finished${done.private ? " in Incognito" : ""}</span><button class="btn primary" data-action="chat-done">Open chat</button><button class="close" data-action="seen" aria-label="Dismiss">\xD7</button></div>` : "";
       const chat = extras ? `<button class="item" role="menuitem" data-action="chat"><span></span><span>Chat with Claude</span><span></span></button>` : "";
+      const quick = `<div class="quick">${extras ? `<button data-action="chat">Chat</button>` : ""}<button data-action="accounts">Accounts</button></div>`;
       const add = incognito ? "" : `<button class="item" role="menuitem" data-action="add"><span></span><span>+ Add another account</span><span></span></button>`;
       const hint = elsewhere ? "Drag to move \xB7 Alt+Shift+B to hide" : "\u23251\u20139 switch \xB7 \u2325\u21E7A popup";
-      wrap.innerHTML = `<button class="pill" data-action="toggle" aria-haspopup="menu" aria-expanded="${open}"${done ? " data-done" : ""}>${active ? avatarHtml(active.label, active.color, active.avatar) : avatarHtml("Claude", 0)}<span class="sr">${esc(name)}</span></button>${alert}<div class="menu" role="menu"${open ? "" : " hidden"}><div class="items">${items}</div>${failure}<div class="sep"></div>${chat}${add}<div class="hint">${hint}</div></div>`;
+      wrap.innerHTML = `<button class="pill" data-action="toggle" aria-haspopup="menu" aria-expanded="${open}"${done ? " data-done" : ""}>${active ? avatarHtml(active.label, active.color, active.avatar) : avatarHtml("Claude", 0)}<span class="sr">${esc(name)}</span></button>${quick}${alert}<div class="menu" role="menu"${open ? "" : " hidden"}><div class="items">${items}</div>${failure}<div class="sep"></div>${chat}${add}<div class="hint">${hint}</div></div>`;
       reposition();
       const list = wrap.querySelector(".items");
       if (list) list.scrollTop = scrolled;
     };
     const close = () => {
       open = false;
+      pinned = false;
       draw();
     };
     const run = (req) => {
@@ -302,8 +366,16 @@ img.avatar { object-fit: cover; }
       }
       const id = el.dataset.id ?? "";
       switch (el.dataset.action) {
+        case "accounts":
+          open = true;
+          draw();
+          break;
         case "toggle":
-          open = !open;
+          if (panel && !panel.hidden) {
+            hidePanel();
+            pinned = false;
+          } else pinned = !(pinned || open);
+          open = false;
           error = null;
           draw();
           break;
@@ -340,7 +412,7 @@ img.avatar { object-fit: cover; }
       if (!drag) return;
       if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
       drag.moved = true;
-      if (open) close();
+      if (open || pinned) close();
       e.preventDefault();
       place(e.clientX - drag.dx, e.clientY - drag.dy);
     };
@@ -358,10 +430,10 @@ img.avatar { object-fit: cover; }
     win.addEventListener("pointerup", onUp, true);
     win.addEventListener("pointercancel", onUp, true);
     const onDocClick = (e) => {
-      if (open && !e.composedPath().includes(wrap)) close();
+      if ((open || pinned) && !e.composedPath().includes(wrap)) close();
     };
     const onEsc = (e) => {
-      if (open && e.key === "Escape") close();
+      if ((open || pinned) && e.key === "Escape") close();
     };
     doc.addEventListener("click", onDocClick, true);
     doc.addEventListener("keydown", onEsc, true);

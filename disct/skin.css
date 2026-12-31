@@ -1,0 +1,13 @@
+:root,:host{--spring:cubic-bezier(.32,1.35,.5,1);--out:cubic-bezier(.16,1,.3,1)}
+button,select{transition:transform .2s var(--spring),background-color .16s,opacity .16s,box-shadow .2s}
+button:active:not(:disabled){transform:scale(.95)}
+:focus-visible{outline:2px solid #d97757;outline-offset:2px}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+.card{border-radius:14px;animation:rise .36s var(--out) backwards}
+.card:nth-child(2){animation-delay:40ms}.card:nth-child(3){animation-delay:80ms}.card:nth-child(n+4){animation-delay:110ms}
+.row{min-height:44px;transition:background-color .16s}.btn,.chip{border-radius:10px}.ubar i{transition:width .5s var(--out)}.pane,.foot{animation:rise .3s var(--out)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+:root,:root[data-theme]{--claude:#1f8f8a;--claude-strong:#1b7f78;--claude-tint:rgba(43,168,160,.16)}
+body{background:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22160%22 height=%2244%22%3E%3Cpath d=%22M0 22Q40 4 80 22T160 22V44H0Z%22 fill=%22%232ba8a0%22 fill-opacity=%22.22%22/%3E%3Cpath d=%22M0 32Q40 20 80 32T160 32V44H0Z%22 fill=%22%234aa8d8%22 fill-opacity=%22.28%22/%3E%3C/svg%3E') repeat-x 0 100%,var(--bg);background-attachment:fixed;animation:tide 9s linear infinite}.card{border-radius:20px}
+@keyframes tide{to{background-position:160px 100%,0 0}}
+@media (prefers-reduced-motion:reduce){body{animation:none}}
