@@ -185,6 +185,7 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
   const removedTabs: number[] = [];
   const sentToTabs: { tabId: number; message: unknown }[] = [];
   const onRemoved = new FakeEvent<(tabId: number, info: { windowId: number; isWindowClosing: boolean }) => void>();
+  const onActivated = new FakeEvent<(info: { tabId: number; windowId: number }) => void>();
   const onUpdated = new FakeEvent<(tabId: number, change: { status?: string; url?: string }, tab: TabView) => void>();
   const view = ({ url, ...rest }: FakeTab): TabView => (canSee(url) ? { ...rest, url } : { ...rest });
   function addTab(url: string, windowId = 1, active = false, incognito = false): FakeTab {
@@ -200,10 +201,11 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
   }
   const tabs = {
     /** A url query only matches tabs whose URL the extension may see. */
-    async query(q: { url?: string | string[]; windowId?: number } = {}): Promise<TabView[]> {
+    async query(q: { url?: string | string[]; windowId?: number; active?: boolean; lastFocusedWindow?: boolean } = {}): Promise<TabView[]> {
       const pats = q.url === undefined ? null : (Array.isArray(q.url) ? q.url : [q.url]).map(patternToRegExp);
       return [...tabMap.values()]
         .filter((t) => q.windowId === undefined || t.windowId === q.windowId)
+        .filter((t) => q.active === undefined || t.active === q.active)
         .filter((t) => !pats || (canSee(t.url) && pats.some((p) => p.test(t.url))))
         .map(view);
     },
@@ -213,7 +215,9 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
       return view(t);
     },
     async create(p: { url?: string; active?: boolean; windowId?: number }): Promise<TabView> {
-      return view(addTab(p.url ?? "about:blank", p.windowId ?? 1, p.active ?? true));
+      const windowId = p.windowId ?? 1;
+      const incognito = windowMap.get(windowId)?.incognito ?? false;
+      return view(addTab(p.url ?? "about:blank", windowId, p.active ?? true, incognito));
     },
     async update(tabId: number, p: { url?: string }): Promise<void> {
       if (p.url !== undefined) navigate(tabId, p.url);
@@ -237,16 +241,20 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
       return undefined;
     },
     onRemoved,
+    onActivated,
     onUpdated,
   };
 
   // --- windows (window 1 is the normal one the tests start in)
   let nextWindowId = 2;
-  const windowMap = new Map<number, { id: number; incognito: boolean }>([[1, { id: 1, incognito: false }]]);
+  const windowMap = new Map<number, { id: number; incognito: boolean; focused: boolean }>([[1, { id: 1, incognito: false, focused: true }]]);
   const windowsOnRemoved = new FakeEvent<(windowId: number) => void>();
+  const windowsOnFocusChanged = new FakeEvent<(windowId: number) => void>();
   const windows = {
+    WINDOW_ID_NONE: -1,
     async create(p: { url?: string; incognito?: boolean }) {
-      const w = { id: nextWindowId++, incognito: p.incognito ?? false };
+      for (const existing of windowMap.values()) existing.focused = false;
+      const w = { id: nextWindowId++, incognito: p.incognito ?? false, focused: true };
       windowMap.set(w.id, w);
       const tab = addTab(p.url ?? "about:blank", w.id, true, w.incognito);
       return { ...w, tabs: [view(tab)] };
@@ -265,12 +273,21 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
       if (!w) throw new Error(`No window with id: ${id}.`);
       windowMap.delete(id);
       for (const t of [...tabMap.values()]) if (t.windowId === id) tabMap.delete(t.id);
+      if (w.focused) {
+        const next = [...windowMap.values()].at(-1);
+        if (next) next.focused = true;
+      }
       if (w.incognito && ![...windowMap.values()].some((x) => x.incognito)) {
         for (const [key, c] of cookieStore) if (c.storeId === PRIVATE_STORE) cookieStore.delete(key);
       }
       windowsOnRemoved.emit(id);
     },
     onRemoved: windowsOnRemoved,
+    onFocusChanged: windowsOnFocusChanged,
+    focus(id: number): void {
+      for (const w of windowMap.values()) w.focused = w.id === id;
+      windowsOnFocusChanged.emit(id);
+    },
   };
   const incognitoAccess = { allowed: true };
   const extension = { isAllowedIncognitoAccess: async () => incognitoAccess.allowed };
@@ -283,6 +300,7 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
   const runtime = {
     id: "fakeextensionid",
     getURL: (p: string) => `chrome-extension://fakeextensionid/${p.replace(/^\//, "")}`,
+    getManifest: () => ({ version: "0.3.0" }),
     onMessage,
     onInstalled: new FakeEvent<() => void>(),
     onStartup: new FakeEvent<() => void>(),
@@ -305,7 +323,8 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
 
   // --- webRequest, storage, alarms, action
   const webRequest = {
-    onCompleted: new FakeEvent<(d: { tabId: number; url: string; statusCode: number; type: string }) => void>(),
+    onBeforeRequest: new FakeEvent<(d: { tabId: number; url: string; method: string; type: string }) => void>(),
+    onCompleted: new FakeEvent<(d: { tabId: number; url: string; statusCode: number; type: string; responseHeaders?: { name: string; value?: string }[] }) => void>(),
   };
   const storage = { local: createStorageArea(), session: createStorageArea() };
   const alarmMap = new Map<string, { name: string; periodInMinutes?: number }>();
@@ -331,7 +350,8 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     },
   };
 
-  const api = { cookies, tabs, windows, extension, runtime, webRequest, storage, alarms, action };
+  const downloads = { async download(_options: { url: string; filename?: string; saveAs?: boolean; conflictAction?: string }): Promise<number> { return 1; } };
+  const api = { cookies, tabs, windows, extension, runtime, webRequest, storage, alarms, action, downloads };
   return {
     chrome: api as unknown as typeof chrome,
     api,
@@ -345,6 +365,8 @@ export function createChromeFake(hostPermissions: string[] = ["https://claude.ai
     badge,
     alarmMap,
     tabMap,
+    windowsOnFocusChanged,
+    onActivated,
     addTab,
     navigate,
   };

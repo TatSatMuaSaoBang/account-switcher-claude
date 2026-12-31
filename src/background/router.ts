@@ -8,6 +8,10 @@ import type { AddAccountFlow } from "./addAccount";
 import { openAs, type RescueTracker } from "./rescue";
 import type { Switcher } from "./switcher";
 import { USAGE_MAX_AGE_MS, type UsageService } from "./usage";
+import { buildUsageCsv, createFullBackup, downloadTextFile, LAST_BACKUP_ACCOUNT_IDS_KEY, restoreFullBackup } from "./fileBackup";
+import { UsageTracker } from "./usageTracker";
+import { ServiceHealthTracker } from "./serviceHealth";
+import { checkLatestRelease, restorePreUpdateBackup, PRE_UPDATE_BACKUP_KEY, UPDATE_INFO_KEY } from "./updater";
 
 export interface RouterDeps {
   store: AccountStore;
@@ -15,6 +19,9 @@ export interface RouterDeps {
   addFlow: AddAccountFlow;
   rescue: RescueTracker;
   usage: Pick<UsageService, "all" | "refreshActive" | "updateBadge" | "forget">;
+  tracker: UsageTracker;
+  serviceHealth: ServiceHealthTracker;
+  area: chrome.storage.StorageArea;
   broadcast(): Promise<void>;
   openPrivate?(accountId: string): Promise<void>;
   privateIdle?(): Promise<void>;
@@ -42,6 +49,15 @@ const REQUEST_TYPES: Record<Request["type"], true> = {
   "private:hello": true,
   "backup:export": true,
   "backup:import": true,
+  "usage:getAll": true,
+  "usage:cooldown": true,
+  "usage:resetWindow": true,
+  "usage:setMeta": true,
+  "backup:exportFull": true,
+  "backup:importFull": true,
+  "backup:exportCsv": true,
+  "update:check": true,
+  "update:restorePreUpdate": true,
   "private:report": true,
   "rescue:get": true,
   "rescue:openAs": true,
@@ -56,6 +72,8 @@ const PAGE_REQUESTS: ReadonlySet<Request["type"]> = new Set<Request["type"]>([
   "rescue:openAs",
   "private:hello",
   "private:report",
+  "usage:cooldown",
+  "usage:resetWindow",
 ]);
 
 /** Who sent a request: the subset of chrome.runtime.MessageSender the router looks at. */
@@ -85,8 +103,23 @@ export async function buildUiState(deps: RouterDeps): Promise<UiState> {
     if (snap) usage[a.id] = snap;
   }
   const privateId = await deps.privateAccount?.();
+  const [activity, activityDigest, serviceHealth] = await Promise.all([
+    deps.tracker.getAllSummaries(),
+    deps.tracker.digest(accounts.length),
+    deps.serviceHealth.all(),
+  ]);
+  const updateInfo = (await deps.area.get(UPDATE_INFO_KEY))[UPDATE_INFO_KEY] as UiState["updateInfo"];
+  const preUpdateBackupAvailable = Boolean((await deps.area.get(PRE_UPDATE_BACKUP_KEY))[PRE_UPDATE_BACKUP_KEY]);
+  const lastBackupAccountIds = (await deps.area.get(LAST_BACKUP_ACCOUNT_IDS_KEY))[LAST_BACKUP_ACCOUNT_IDS_KEY];
+  const backupNeedsUpdate = Array.isArray(lastBackupAccountIds) && accounts.some((account) => !lastBackupAccountIds.includes(account.id));
   return {
     ...(privateId ? { privateId } : {}),
+    activity,
+    activityDigest,
+    serviceHealth,
+    ...(updateInfo ? { updateInfo } : {}),
+    preUpdateBackupAvailable,
+    backupNeedsUpdate,
     accounts,
     activeId: s.activeId,
     prefs: s.prefs,
@@ -131,6 +164,16 @@ export function createRouter(deps: RouterDeps) {
   const cancelPendingAdd = async (): Promise<void> => {
     if (await deps.addFlow.isWaiting()) await afterSwitch(() => deps.addFlow.cancel());
   };
+  const updateToolbarBadge = async (): Promise<void> => {
+    const accountId = (await deps.store.load()).activeId;
+    const summary = accountId ? await deps.tracker.getSummary(accountId) : null;
+    if (summary?.overSoftLimit) {
+      await chrome.action.setBadgeText({ text: "!" });
+      await chrome.action.setBadgeBackgroundColor({ color: "#e5484d" });
+    } else {
+      await deps.usage.updateBadge();
+    }
+  };
 
   async function route(req: Request, sender: Sender): Promise<Reply> {
     switch (req.type) {
@@ -167,13 +210,15 @@ export function createRouter(deps: RouterDeps) {
         return mutate(async () => {
           await deps.store.remove(req.accountId);
           await deps.usage.forget(req.accountId);
+          await deps.tracker.forget(req.accountId);
+          await deps.serviceHealth.clear(req.accountId);
         });
       case "account:reorder":
         return mutate(() => deps.store.reorder(req.order));
       case "prefs:update":
         return mutate(async () => {
           await deps.store.updatePrefs(req.patch);
-          await deps.usage.updateBadge();
+          await updateToolbarBadge();
         });
       case "private:open":
         await deps.switcher.idle();
@@ -196,6 +241,39 @@ export function createRouter(deps: RouterDeps) {
         const added = await deps.store.merge(await unseal(req.data, req.passphrase));
         await deps.broadcast();
         return ok(added);
+      }
+      case "usage:getAll":
+        return ok({ summaries: await deps.tracker.getAllSummaries(), digest: await deps.tracker.digest((await deps.store.list()).length) });
+      case "usage:cooldown":
+        return mutate(() => deps.tracker.setCooldown(req.accountId, req.durationMs));
+      case "usage:resetWindow":
+        return mutate(() => deps.tracker.resetWindow(req.accountId));
+      case "usage:setMeta":
+        return mutate(async () => {
+          await deps.tracker.setMeta(req.accountId, req.patch);
+          await updateToolbarBadge();
+        });
+      case "backup:exportFull": {
+        const data = await createFullBackup(deps.store, deps.area, deps.tracker, req.passphrase);
+        await deps.broadcast();
+        return ok(data);
+      }
+      case "backup:importFull": {
+        const result = await restoreFullBackup(deps.store, deps.area, deps.tracker, req.data, req.passphrase);
+        await deps.broadcast();
+        return ok(result);
+      }
+      case "backup:exportCsv":
+        return ok(await downloadTextFile(await buildUsageCsv(deps.tracker), "claude-usage.csv", "text/csv;charset=utf-8"));
+      case "update:check": {
+        const info = await checkLatestRelease(deps.area);
+        await deps.broadcast();
+        return ok(info);
+      }
+      case "update:restorePreUpdate": {
+        const restored = await restorePreUpdateBackup(deps.area);
+        await deps.broadcast();
+        return ok(restored);
       }
       case "rescue:get": {
         const tabId = sender.tab?.id;

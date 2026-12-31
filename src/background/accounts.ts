@@ -63,11 +63,13 @@ function sanitizePrefs(p: Prefs): Prefs {
     badge: Boolean(p.badge),
     ...(p.compact ? { compact: true } : {}),
     ...(p.recent ? { recent: true } : {}),
+    ...(p.privacyMode ? { privacyMode: true } : {}),
     ...(Number(p.blur) > 0 ? { blur: Math.min(20, Number(p.blur)) } : {}),
     ...(Number(p.dim) > 0 ? { dim: Math.min(80, Number(p.dim)) } : {}),
-    ...([0, 70, 90].includes(p.nudgeAt ?? -1) ? { nudgeAt: p.nudgeAt } : {}),
+    ...([0, 70, 80, 90].includes(p.nudgeAt ?? -1) ? { nudgeAt: p.nudgeAt } : {}),
     ...(["sunset", "ocean", "forest"].includes(p.scene ?? "") ? { scene: p.scene } : {}),
     ...(isImage(p.background, 1_000_000) ? { background: p.background } : {}),
+    ...(typeof p.lastBackupAt === "number" && Number.isFinite(p.lastBackupAt) && p.lastBackupAt > 0 ? { lastBackupAt: p.lastBackupAt } : {}),
   };
 }
 
@@ -170,6 +172,7 @@ export class AccountStore {
     await this.update((s) => {
       for (const a of list) {
         if (typeof a?.id !== "string" || typeof a.email !== "string" || !Array.isArray(a.cookies)) continue;
+        if (typeof a.savedAt !== "number" || !Number.isFinite(a.savedAt)) continue;
         const prev = s.accounts[a.id];
         if (prev && prev.savedAt >= a.savedAt) continue;
         const { avatar, ...rest } = a;
@@ -179,6 +182,37 @@ export class AccountStore {
       }
     });
     return n;
+  }
+
+  /** Merges a complete version-1 store snapshot without replacing newer local account sessions. */
+  async mergeSnapshot(incoming: StoreState): Promise<number> {
+    let merged = 0;
+    await this.update((s) => {
+      if (!incoming || incoming.version !== 1 || !incoming.accounts || typeof incoming.accounts !== "object") return;
+      for (const [id, a] of Object.entries(incoming.accounts)) {
+        if (typeof id !== "string" || !a || a.id !== id || typeof a.email !== "string" ||
+            !Array.isArray(a.cookies) || typeof a.savedAt !== "number" || !Number.isFinite(a.savedAt)) continue;
+        const prev = s.accounts[id];
+        if (prev && prev.savedAt >= a.savedAt) continue;
+        const { avatar, ...rest } = a;
+        s.accounts[id] = { ...rest, ...(isImage(avatar, 100_000) ? { avatar } : {}) };
+        if (!s.order.includes(id)) s.order.push(id);
+        merged++;
+      }
+      for (const id of incoming.order ?? []) {
+        if (typeof id === "string" && s.accounts[id] && !s.order.includes(id)) s.order.push(id);
+      }
+      for (const [key, remembered] of Object.entries(incoming.resourceMap ?? {})) {
+        if (!remembered || !s.accounts[remembered.accountId] || !Number.isFinite(remembered.at)) continue;
+        const current = s.resourceMap[key];
+        if (!current || remembered.at > current.at) s.resourceMap[key] = { ...remembered };
+      }
+      if (!s.activeId && incoming.activeId && s.accounts[incoming.activeId]) s.activeId = incoming.activeId;
+      s.prefs = sanitizePrefs({ ...s.prefs, ...(incoming.prefs ?? {}) });
+      const entries = Object.entries(s.resourceMap).sort(([, a], [, b]) => b.at - a.at);
+      for (const [key] of entries.slice(RESOURCE_MAP_LIMIT)) delete s.resourceMap[key];
+    });
+    return merged;
   }
 
   async setNote(id: string, note: string): Promise<void> {

@@ -3,6 +3,8 @@ import { AddAccountFlow } from "../../src/background/addAccount";
 import { RescueTracker } from "../../src/background/rescue";
 import { broadcastPush, buildUiState, createRouter, isRequest, type RouterDeps } from "../../src/background/router";
 import { Switcher } from "../../src/background/switcher";
+import { UsageTracker } from "../../src/background/usageTracker";
+import { ServiceHealthTracker } from "../../src/background/serviceHealth";
 import type { Request } from "../../src/shared/messages";
 import type { UiState } from "../../src/shared/types";
 import { browserAs, createHarness, currentSession, saveAccount, type Harness } from "./harness";
@@ -54,6 +56,9 @@ describe("router", () => {
       addFlow,
       rescue: new RescueTracker(h.store),
       usage: { all: async () => ({ "acct-a": { limits: [], fetchedAt: 1 }, ghost: { limits: [], fetchedAt: 1 } }), refreshActive, updateBadge: vi.fn(async () => undefined), forget: vi.fn(async () => undefined) },
+      tracker: new UsageTracker(h.fake.chrome.storage.local, () => h.now.value),
+      serviceHealth: new ServiceHealthTracker(h.fake.chrome.storage.local, () => h.now.value),
+      area: h.fake.chrome.storage.local,
       broadcast,
       lastSwitch: () => null,
       lastError: () => null,

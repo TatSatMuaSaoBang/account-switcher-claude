@@ -1,3 +1,4 @@
+import type { AccountUsageRecord, } from "../background/usageTracker";
 import type { Prefs, RescueInfo, UiState } from "./types";
 
 /** UI → background. */
@@ -16,6 +17,15 @@ export type Request =
   | { type: "private:hello" }
   | { type: "backup:export"; passphrase: string }
   | { type: "backup:import"; passphrase: string; data: string }
+  | { type: "usage:getAll" }
+  | { type: "usage:cooldown"; accountId: string; durationMs: number | null }
+  | { type: "usage:resetWindow"; accountId: string }
+  | { type: "usage:setMeta"; accountId: string; patch: Partial<Pick<AccountUsageRecord, "pinned" | "dailyLimitMs" | "tags" | "defaultUrl">> }
+  | { type: "backup:exportFull"; passphrase: string }
+  | { type: "backup:importFull"; passphrase: string; data: string }
+  | { type: "backup:exportCsv" }
+  | { type: "update:check" }
+  | { type: "update:restorePreUpdate" }
   | { type: "private:report"; accountId: string | null }
   | { type: "rescue:get" }
   | { type: "rescue:openAs"; accountId: string; resourceKey: string };

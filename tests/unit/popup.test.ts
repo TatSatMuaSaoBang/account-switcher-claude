@@ -148,7 +148,7 @@ describe("popup", () => {
       { type: "prefs:update", patch: { badge: false } },
     ]);
     expect(root.textContent).toContain("stored unencrypted in this Chrome profile");
-    expect([...root.querySelectorAll<HTMLElement>('[data-action="toggle"]')].map((t) => t.dataset.pref)).toEqual(["inPageSwitcher", "badge", "compact"]);
+    expect([...root.querySelectorAll<HTMLElement>('[data-action="toggle"]')].map((t) => t.dataset.pref)).toEqual(["inPageSwitcher", "badge", "compact", "privacyMode"]);
   });
 
   it("manage: the style control shows Claude / CLI while storing app / cli", () => {

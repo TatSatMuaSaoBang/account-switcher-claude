@@ -1,8 +1,8 @@
 # Account Switcher for Claude
 
 Keep several claude.ai accounts signed in and switch between them in one click — and open "not found"
-links (artifacts, chats, projects) in the account they belong to. Each account row shows a one-line usage
-readout (`5h 25% · week 54% · Fable 64%`). Unofficial — not affiliated with Anthropic.
+links (artifacts, chats, projects) in the account they belong to. The popup can also track local activity time,
+daily opens/switches/completion requests, rest timers and usage history. Unofficial — not affiliated with Anthropic.
 
 ## Install
 
@@ -23,12 +23,17 @@ then pin it. Or by hand:
   On claude.ai, `Alt+N` goes to the extension only when account N exists, isn't signed out and you're not
   typing — on Linux it then wins over Chrome's own `Alt+1–9` tab switching; any other `Alt+digit` still
   switches tabs.
-- **Private window**: `Private` on an account row opens it in an incognito window, next to your normal one
-  (first turn on “Allow in Incognito” on the extension's Details page). All private windows share one login,
-  so only one account at a time. Signing out inside it can end that session in your normal window too. Opened
-  from a private window, the popup only explains itself: its buttons would change your normal windows.
+- **Private window**: `Private` on an account row opens the saved account in Chrome Incognito
+  (first turn on “Allow in Incognito” on the extension's Details page). Chrome shares one cookie jar across
+  Incognito tabs and windows; this extension does not virtualize separate per-tab account cookies. Keep one
+  Claude login in Incognito at a time.
 - **Link from another account**: a banner offers `Open as …`. The choice is remembered.
-- **Manage**: rename, reorder, colour, remove (only forgets it here — never signs it out).
+- **Manage**: rename, reorder, colour, pin, tag, set a daily soft cap, use privacy/streamer blur mode, and remove (only forgets it here — never signs it out).
+- **Per-account landing page**: Manage → set an optional Claude project URL; after a normal-window account switch, the active Claude tab opens that project instead of the default page.
+- **Activity and quick dock**: the popup tracks focused time in normal Claude tabs, daily opens, switches and completion requests. A small in-page dock provides status, per-account/universal notes, previous-prompt capture, snippets and manual rest timers. Activity is local analytics, not Claude quota data.
+- **Cooldown and service health**: rest timers are local reminders. A real HTTP 429 is shown with the server's `Retry-After` value when supplied; the extension does not rotate accounts or retry requests to get around server limits.
+- **Encrypted full backup**: Manage → enter a passphrase → Export full. The encrypted JSON includes saved accounts/cookies, local activity, notes and snippets. Import merges data without replacing a newer local account session. CSV export is also available. The passphrase is never saved by the extension.
+- **Updates**: the extension snapshots local data before schema migrations and exposes a manual rollback action. A daily GitHub release check can show an update notice; it does not silently install updates.
 
 ## Privacy
 
@@ -38,7 +43,7 @@ extension only talks to claude.ai. No server, no analytics, no tracking. Full
 
 ## Develop
 
-Needs Node 22.12+ and pnpm.
+Needs Node 22.12+ and pnpm. This feature branch adds `pnpm typecheck` to the CI workflow and new unit tests for activity, sorting, backups, service health and migrations.
 
 ```bash
 pnpm install
@@ -86,9 +91,14 @@ claude.ai assumptions live in `src/background/claudeApi.ts` and `src/content/anc
 16. In the console of a claude.ai tab, `document.getElementById("claude-account-switcher-root").shadowRoot`
     is `null`: the page's scripts can't read the in-page switcher (closed shadow root).
 17. Remove an inactive account, then confirm you're still signed in on the other ones.
-18. With “Allow in Incognito” on, click `Private` on account 2 while the normal window is on 1: the private
-    window shows 2, the normal one stays on 1, and no Cloudflare check gets stuck.
-19. Keep that private window in use for a while, close it, then switch the normal window to 2: it is not
-    “signed out”.
-20. In the private window, click the toolbar icon: you see the “Private window” note, not the account list.
+18. With “Allow in Incognito” on, open one private Claude login and confirm normal-window switching does not
+    claim that Incognito tabs have independent account sessions.
+19. Open the popup Manage page, export an encrypted full backup, remove a non-active test account, then import:
+    valid saved account data is merged and newer local sessions win.
+20. Open two normal Claude tabs, activate each in turn, minimize/blur the browser, and verify the local dwell
+    timer pauses and never adds more than two minutes after a long sleep gap.
+21. On a disposable test account, add notes and prompt snippets, reload the extension, and verify local data persists.
+22. Test streamer mode with the popup and in-page dock open; labels and usage details blur until hovered.
+23. Trigger an actual 429 only in a test environment and verify the extension displays server Retry-After values
+    when present without automatically retrying or changing accounts.
 "# account-switcher-claude" 
